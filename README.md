@@ -15,6 +15,8 @@ npm run dev
 2. Supabase'de `consilia` projesini açın: **Edge Functions > Secrets**.
 3. `OPENROUTER_API_KEY` adıyla anahtarı ekleyin.
 
+Anahtarın çalışıp çalışmadığını görmek için [durum adresini](https://sdauprnbqfdikkrbcdcj.supabase.co/functions/v1/chat) açın. `hazir` yazıyorsa bağlıdır.
+
 Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 
 | Ad | Ne yapar | Boşsa |

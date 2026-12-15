@@ -34,6 +34,27 @@ const fail = (status: number, message: string) =>
     headers: { ...CORS, "Content-Type": "application/json" },
   });
 
+// Durum kontrolü: adresi tarayıcıda açınca anahtarın çalışıp çalışmadığını söyler, anahtarı göstermez.
+let status = { text: "", at: 0 };
+async function aiStatus(): Promise<string> {
+  const key = env("OPENROUTER_API_KEY");
+  if (!key) return "anahtar_yok";
+  if (status.text && Date.now() - status.at < 60_000) return status.text;
+  const res = await fetch("https://openrouter.ai/api/v1/key", {
+    headers: { Authorization: `Bearer ${key.trim()}` },
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+  const info = res?.ok ? (await res.json().catch(() => null))?.data : null;
+  const text = !res ? "openrouter_ulasilamadi"
+    : res.status === 401 || res.status === 403 ? "anahtar_gecersiz"
+    : !info ? `openrouter_hatasi_${res.status}`
+    : info.limit_remaining !== null && info.limit_remaining <= 0 ? "harcama_limiti_doldu"
+    : info.is_free_tier ? "anahtar_gecerli_bakiye_yuklenmemis"
+    : "hazir";
+  status = { text, at: Date.now() };
+  return text;
+}
+
 async function* demoStream(question: string) {
   for (const part of demoReply(question).split(/(?<=\s)/)) {
     yield part;
@@ -68,6 +89,11 @@ async function* modelStream(body: ReadableStream<Uint8Array>) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method === "GET") {
+    return new Response(JSON.stringify({ yapay_zeka: await aiStatus() }), {
+      headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
   if (req.method !== "POST") return fail(405, "Bu adres yalnızca mesaj göndermek içindir.");
 
   // 1. Kimlik: oturum jetonunu Supabase'e doğrulat
@@ -102,7 +128,7 @@ Deno.serve(async (req) => {
   if (!allowed) return fail(429, `Bugünkü ${DAILY_LIMIT} mesajlık hakkınız doldu. Yarın yenilenir.`);
 
   // 5. Yanıt kaynağı
-  const key = env("OPENROUTER_API_KEY");
+  const key = env("OPENROUTER_API_KEY").trim();
   let chunks: AsyncGenerator<string>;
   if (!key) {
     chunks = demoStream(content);
