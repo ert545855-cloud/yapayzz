@@ -25,7 +25,7 @@ export function Composer({ value, onChange, mode, onMode, busy, onSend, onStop, 
 
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); if (!busy) onSend(); }}>
-      <textarea ref={ref} rows={1} value={value} maxLength={8000} placeholder="Sorunuzu yazın" aria-label="Mesajınız"
+      <textarea ref={ref} rows={1} value={value} maxLength={8000} placeholder="Bir şey sorun" aria-label="Mesajınız"
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
@@ -36,10 +36,10 @@ export function Composer({ value, onChange, mode, onMode, busy, onSend, onStop, 
       <div className="composer-bar">
         <fieldset className="modes">
           <legend className="sr-only">Yanıt türü</legend>
-          {([["hizli", "Hızlı"], ["derin", "Derin"]] as const).map(([id, label]) => (
+          {([["hizli", "Hızlı", "bolt"], ["derin", "Derin", "layers"]] as const).map(([id, label, icon]) => (
             <label key={id}>
               <input type="radio" name="mode" checked={mode === id} onChange={() => onMode(id)} />
-              <span>{label}</span>
+              <span><Icon name={icon} size={17} />{label}</span>
             </label>
           ))}
         </fieldset>

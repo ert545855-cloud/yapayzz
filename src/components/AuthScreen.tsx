@@ -92,8 +92,8 @@ export function AuthScreen({ db, recovery, onRecovered, onDemo }: Props) {
     <div className="auth">
       <section className="auth-brand">
         <Logo />
+        <div className="moon"><Mark state={busy ? "thinking" : "enter"} lit /></div>
         <p className="auth-line">Karar vermeden önce danışın.</p>
-        <Mark state={busy ? "thinking" : "enter"} />
       </section>
 
       <main className="auth-main">

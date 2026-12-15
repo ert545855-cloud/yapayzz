@@ -6,9 +6,9 @@ const initial = document.documentElement.dataset.theme;
 export function readTheme(): Theme {
   try {
     const t = localStorage.getItem("consilia-theme");
-    if (t === "light" || t === "dark") return t;
+    if (t === "light" || t === "dark" || t === "system") return t;
   } catch { /* depolama kapalı */ }
-  return "system";
+  return "dark";
 }
 export function applyTheme(t: Theme) {
   if (t !== "system") document.documentElement.dataset.theme = t;

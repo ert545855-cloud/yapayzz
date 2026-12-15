@@ -26,7 +26,7 @@ export function App() {
   const email = session?.user.email;
   const live = useMemo(() => (supabase && userId ? supabaseBackend(supabase, { id: userId, email }) : null), [userId, email]);
 
-  if (session === undefined) return <div className="splash" role="status"><Mark size={64} state="thinking" /><span className="sr-only">Açılıyor</span></div>;
+  if (session === undefined) return <div className="splash" role="status"><Mark size={84} state="thinking" lit /><span className="sr-only">Açılıyor</span></div>;
 
   const backend = recovery ? null : live ?? demo;
   if (!backend) {

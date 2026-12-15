@@ -24,7 +24,7 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 | `MODEL_HIZLI` | "Hızlı" modelleri, virgülle en fazla 3 | Muse Ember (ücretsiz) |
 | `MODEL_DERIN` | "Derin" modelleri, virgülle en fazla 3 | Nemotron 3 Ultra (ücretsiz) |
 | `DAILY_LIMIT` | Kişi başı günlük mesaj | 15 |
-| `SYSTEM_PROMPT` | Asistanın karakteri | Consilia danışman metni |
+| `SYSTEM_PROMPT` | Asistanın karakteri | Consilia metni (`index.ts`) |
 
 Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/index.ts` dosyasındaki 5. adımı değiştirin.
 

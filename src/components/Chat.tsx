@@ -8,12 +8,18 @@ import { Mark } from "./Mark.tsx";
 import { Message } from "./Message.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
-const SUGGESTIONS = [
-  "Kira sözleşmesini imzalamadan önce neye bakmalıyım?",
-  "İki iş teklifini nasıl karşılaştırmalıyım?",
-  "Müşteriye teslimat gecikmesini anlatan bir mesaj yaz",
-  "Aylık bütçemi nasıl planlamalıyım?",
-];
+const TOPICS = [
+  { name: "İş", icon: "work", questions: ["İki iş teklifini nasıl karşılaştırmalıyım?", "Maaş görüşmesine nasıl hazırlanmalıyım?", "Küçük bir iş fikrini test etmenin yolu ne?"] },
+  { name: "Para", icon: "money", questions: ["Aylık bütçemi nasıl planlamalıyım?", "Gereksiz aboneliklerimi nasıl bulurum?", "Büyük bir alışverişten önce neye bakmalıyım?"] },
+  { name: "Yazı", icon: "pen", questions: ["Müşteriye teslimat gecikmesini anlatan bir mesaj yaz", "Kısa ve etkileyici bir özgeçmiş özeti yaz", "Doğum günü için samimi bir kutlama yaz"] },
+  { name: "Ev", icon: "home", questions: ["Kira sözleşmesini imzalamadan önce neye bakmalıyım?", "Haftalık yemek planı çıkar", "Taşınma için kontrol listesi hazırla"] },
+  { name: "Fikir", icon: "idea", questions: ["Markam için beş isim öner", "Hafta sonu için farklı bir plan öner", "Instagram için içerik fikirleri ver"] },
+] as const;
+const FOLLOW_UPS = ["Daha kısa anlat", "Örnek ver", "Ayrıntıya gir"];
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 5 ? "İyi geceler" : h < 12 ? "Günaydın" : h < 18 ? "İyi günler" : h < 23 ? "İyi akşamlar" : "İyi geceler";
+};
 type Panel = { kind: "settings" } | { kind: "clear" } | { kind: "rename" | "delete"; target: Conversation } | null;
 const text = (e: unknown) => (e instanceof Error ? e.message : "Bir sorun oluştu. Yeniden deneyin.");
 
@@ -29,6 +35,8 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
   const [mode, setMode] = useState<Mode>("hizli");
   const [error, setError] = useState("");
   const [menu, setMenu] = useState(false);
+  const [topic, setTopic] = useState(0);
+  const [away, setAway] = useState(false); // kullanıcı yukarı kaydırdı
   const [panel, setPanel] = useState<Panel>(null);
   const [me, setMe] = useState({ name: "", email: "" });
   const [field, setField] = useState("");
@@ -58,6 +66,7 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
     setLive(null);
     setError("");
     setMenu(false);
+    setAway(false);
     stick.current = true;
   }
   function startNew() {
@@ -148,7 +157,6 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
       )}
       <Composer value={draft} onChange={setDraft} mode={mode} onMode={setMode} busy={live !== null}
         onSend={() => send(draft)} onStop={() => abort.current?.abort()} focusKey={activeId ?? "new"} />
-      <p className="fineprint">Hata yapabilir. Özel bilgilerinizi yazmayın.</p>
     </div>
   );
 
@@ -168,30 +176,47 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
           <button type="button" className="icon-button only-narrow" onClick={startNew} aria-label="Yeni sohbet"><Icon name="plus" /></button>
         </header>
 
-        {empty ? (
-          <div className="welcome">
-            <h1>{me.name && !backend.demo ? `Merhaba ${me.name.split(" ")[0]}, ` : "Merhaba, "}hangi konuda karar veriyorsunuz?</h1>
-            {composer}
-            <ul className="suggestions">
-              {SUGGESTIONS.map((s) => <li key={s}><button type="button" onClick={() => send(s)}>{s}</button></li>)}
-            </ul>
-          </div>
-        ) : (
-          <>
-            <div className="scroller" ref={scroller} onScroll={(e) => {
-              const el = e.currentTarget;
-              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            }}>
-              <div className="thread" aria-busy={live !== null}>
-                {loading && <div className="thinking" role="status"><Mark size={34} state="thinking" /><span>Sohbet açılıyor</span></div>}
-                {messages.map((m) => <Message key={m.id} role={m.role} content={m.content} />)}
-                {live === "" && <div className="thinking" role="status"><Mark size={34} state="thinking" /><span>Düşünüyor</span></div>}
-                {live && <Message role="assistant" content={live} live />}
+        <div className="scroller" ref={scroller} onScroll={(e) => {
+          const el = e.currentTarget;
+          const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+          stick.current = gap < 80;
+          setAway(!empty && gap > 240);
+        }}>
+          {empty ? (
+            <div className="home">
+              <div className="moon"><Mark state={draft ? "listening" : "idle"} lit /></div>
+              <h1>{greeting()}{me.name && !backend.demo ? ` ${me.name.split(" ")[0]}` : ""}, <br />bugün ne konuşalım?</h1>
+              <div className="topics" role="group" aria-label="Konular">
+                {TOPICS.map((t, i) => (
+                  <button key={t.name} type="button" aria-pressed={i === topic} onClick={() => setTopic(i)}><Icon name={t.icon} size={19} />{t.name}</button>
+                ))}
               </div>
+              <ul className="questions" key={topic}>
+                {TOPICS[topic].questions.map((q) => <li key={q}><button type="button" onClick={() => send(q)}>{q}</button></li>)}
+              </ul>
+              <p className="fineprint">Consilia hata yapabilir. Özel bilgilerinizi yazmayın.</p>
             </div>
-            {composer}
-          </>
+          ) : (
+            <div className="thread" aria-busy={live !== null}>
+              {loading && <div className="thinking" role="status"><Mark size={30} state="thinking" /><span>Sohbet açılıyor</span></div>}
+              {messages.map((m) => <Message key={m.id} role={m.role} content={m.content} />)}
+              {live === "" && <div className="thinking" role="status"><Mark size={30} state="thinking" /><span>Düşünüyor</span></div>}
+              {live && <Message role="assistant" content={live} live />}
+              {live === null && !backend.demo && messages.at(-1)?.role === "assistant" && (
+                <div className="follow-ups" role="group" aria-label="Devam et">
+                  {FOLLOW_UPS.map((f) => <button key={f} type="button" onClick={() => send(f)}>{f}</button>)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {away && (
+          <button type="button" className="to-end" aria-label="Son mesaja in" onClick={() => {
+            stick.current = true;
+            scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
+          }}><Icon name="down" /></button>
         )}
+        {composer}
       </main>
 
       {panel?.kind === "settings" && (
@@ -204,7 +229,7 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
             <p className="muted">{me.email}</p>
             <fieldset className="themes">
               <legend>Görünüm</legend>
-              {([["system", "Cihaza uy"], ["light", "Açık"], ["dark", "Koyu"]] as const).map(([id, label]) => (
+              {([["dark", "Gece"], ["light", "Gündüz"], ["system", "Cihaza uy"]] as const).map(([id, label]) => (
                 <label key={id}><input type="radio" name="theme" checked={theme === id} onChange={() => onTheme(id)} /><span>{label}</span></label>
               ))}
             </fieldset>
