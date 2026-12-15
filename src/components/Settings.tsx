@@ -1,0 +1,97 @@
+import { useState } from "react";
+import type { Profile } from "../lib/backend.ts";
+import { ACCENTS, currentTheme, DEFAULT_LOOK, THEMES, type Look } from "../lib/look.ts";
+import { Dialog } from "./Dialog.tsx";
+import { Icon, type IconName } from "./Icon.tsx";
+import { Mark } from "./Mark.tsx";
+
+const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
+
+interface Props {
+  demo: boolean;
+  me: Profile;
+  look: Look;
+  used: number | null;
+  chats: number;
+  onLook: (l: Look) => void;
+  onSave: (name: string, about: string, style: string) => Promise<void>;
+  onExport: () => Promise<void>;
+  onClear: () => void;
+  onSignOut: () => void;
+  onClose: () => void;
+}
+
+export function Settings(p: Props) {
+  const [tab, setTab] = useState("look");
+  const [name, setName] = useState(p.me.name);
+  const [about, setAbout] = useState(p.me.settings.about ?? "");
+  const [style, setStyle] = useState(p.me.settings.style ?? "");
+  const [state, setState] = useState("");
+  const { look } = p;
+  const theme = currentTheme(look);
+  const set = (change: Partial<Look>) => p.onLook({ ...look, ...change });
+  const work = async (fn: () => Promise<void>, done: string) => {
+    setState("…");
+    try { await fn(); setState(done); } catch (e) { setState(e instanceof Error ? e.message : "Tamamlanamadı."); }
+  };
+  const radios = <T extends string>(legend: string, key: string, value: T, options: [T, string][], on: (v: T) => void) => (
+    <fieldset className="segments"><legend>{legend}</legend><div>
+      {options.map(([id, label]) => <label key={id}><input type="radio" name={key} checked={value === id} onChange={() => on(id)} /><span>{label}</span></label>)}
+    </div></fieldset>
+  );
+
+  return (
+    <Dialog title="Ayarlar" wide onClose={p.onClose}>
+      <div className="settings">
+        <div className="tabs" role="tablist" aria-label="Ayarlar">
+          {TABS.map(([id, label, icon]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setState(""); }}><Icon name={icon} />{label}</button>)}
+        </div>
+        <div className="tab" role="tabpanel">
+          {tab === "look" && <>
+            <fieldset className="themes"><legend>Tema</legend><div>
+              {[{ ...THEMES[0], id: "cihaz", name: "Cihaza uy" }, ...THEMES].map((t) => (
+                <label key={t.id}>
+                  <input type="radio" name="theme" checked={look.theme === t.id} onChange={() => set({ theme: t.id, accent: "" })} />
+                  <span className="swatch" style={{ background: t.id === "cihaz" ? `linear-gradient(105deg, ${THEMES[1].ground} 50%, ${THEMES[0].ground} 50%)` : t.ground }}>
+                    {t.id !== "cihaz" && <><i style={{ background: t.raised }} /><b style={{ background: t.accent }} /></>}
+                  </span>
+                  <em>{t.name}</em>
+                </label>
+              ))}
+            </div></fieldset>
+            <fieldset className="accents"><legend>Vurgu rengi</legend><div>
+              <label><input type="radio" name="accent" checked={!look.accent} onChange={() => set({ accent: "" })} /><span style={{ background: theme.accent }} /><em className="sr-only">Temanın rengi</em></label>
+              {ACCENTS.map((c) => <label key={c}><input type="radio" name="accent" checked={look.accent === c} onChange={() => set({ accent: c })} /><span style={{ background: c }} /><em className="sr-only">{c}</em></label>)}
+              <label className="own-color" title="Kendi rengim"><input type="color" value={look.accent || theme.accent} onChange={(e) => set({ accent: e.target.value })} aria-label="Kendi renginizi seçin" /><Icon name="palette" size={18} /></label>
+            </div></fieldset>
+            {radios("Yazı boyutu", "size", look.size, [["s", "Küçük"], ["m", "Normal"], ["l", "Büyük"]], (size) => set({ size }))}
+            {radios("Yazı tipi", "font", look.font, [["onest", "Consilia"], ["system", "Cihazın"], ["serif", "Kitap"]], (font) => set({ font }))}
+            <div className="preview" aria-hidden="true"><div className="msg-user">Bu tema nasıl görünüyor?</div><div className="preview-answer"><Mark size={22} /><span>Yanıtlar böyle görünecek. <a>Bağlantılar</a> da bu renkte.</span></div></div>
+            <button type="button" className="link" onClick={() => p.onLook(DEFAULT_LOOK)}>Varsayılana dön</button>
+          </>}
+
+          {tab === "me" && (
+            <form className="stack" onSubmit={(e) => { e.preventDefault(); work(() => p.onSave(name.trim(), about.trim(), style.trim()), "Kaydedildi"); }}>
+              <label className="field"><span>Adınız</span><input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
+              <label className="field"><span>Consilia sizi tanısın</span><textarea rows={3} maxLength={1500} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="Butik bir pastane işletiyorum, İzmir'deyim." /></label>
+              <label className="field"><span>Nasıl yanıt versin?</span><textarea rows={3} maxLength={1500} value={style} onChange={(e) => setStyle(e.target.value)} placeholder="Kısa ve samimi yaz, önce sonucu söyle." /></label>
+              <button className="button" disabled={state === "…"}>Değişiklikleri kaydet</button>
+            </form>
+          )}
+
+          {tab === "data" && <div className="lines">
+            <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.used ?? "…"}</b></div>
+            <div><span><strong>Sohbetleri indir</strong><small>{p.chats} sohbet, tek dosyada.</small></span><button type="button" className="act" disabled={!p.chats || state === "…"} onClick={() => work(p.onExport, "İndirildi")}><Icon name="download" size={18} />İndir</button></div>
+            <div><span><strong>Tüm sohbetleri sil</strong><small>Geri alınamaz.</small></span><button type="button" className="act danger" disabled={!p.chats} onClick={p.onClear}><Icon name="trash" size={18} />Sil</button></div>
+          </div>}
+
+          {tab === "account" && <div className="lines">
+            <div><span><strong>{p.demo ? "Demo modu" : "E-posta"}</strong><small>{p.me.email}</small></span></div>
+            <div><span><strong>{p.demo ? "Demodan çık" : "Bu cihazdan çık"}</strong><small>{p.demo ? "Demo verileri silinir." : "Sohbetleriniz hesabınızda kalır."}</small></span><button type="button" className="act" onClick={p.onSignOut}><Icon name="logout" size={18} />Çıkış yap</button></div>
+          </div>}
+          {state && state !== "…" && <p className="notice" role="status">{state}</p>}
+        </div>
+      </div>
+    </Dialog>
+  );
+}

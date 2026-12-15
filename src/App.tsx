@@ -4,15 +4,21 @@ import { AuthScreen } from "./components/AuthScreen.tsx";
 import { Chat } from "./components/Chat.tsx";
 import { Mark } from "./components/Mark.tsx";
 import { demoBackend, supabase, supabaseBackend, type Backend } from "./lib/backend.ts";
-import { applyTheme, readTheme, type Theme } from "./lib/theme.ts";
+import { applyLook, readLook, type Look } from "./lib/look.ts";
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(supabase ? undefined : null);
   const [recovery, setRecovery] = useState(false);
   const [demo, setDemo] = useState<Backend | null>(null);
-  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [look, setLook] = useState<Look>(readLook);
 
-  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    applyLook(look);
+    const mq = matchMedia("(prefers-color-scheme: light)");
+    const on = () => applyLook(look, false);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [look]);
   useEffect(() => {
     if (!supabase) return;
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
@@ -33,6 +39,6 @@ export function App() {
     return <AuthScreen key={String(recovery)} db={supabase} recovery={recovery}
       onRecovered={() => setRecovery(false)} onDemo={() => setDemo(demoBackend())} />;
   }
-  return <Chat key={userId ?? "demo"} backend={backend} theme={theme} onTheme={setTheme}
+  return <Chat key={userId ?? "demo"} backend={backend} look={look} onLook={setLook}
     onSignOut={() => { setDemo(null); if (live) supabase?.auth.signOut({ scope: "local" }); }} />;
 }

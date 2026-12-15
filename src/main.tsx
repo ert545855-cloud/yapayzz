@@ -2,8 +2,8 @@ import { createRoot } from "react-dom/client";
 import "@fontsource-variable/onest";
 import "./styles.css";
 import { App } from "./App.tsx";
-import { applyTheme, readTheme } from "./lib/theme.ts";
+import { applyLook, readLook } from "./lib/look.ts";
 
-applyTheme(readTheme()); // ilk çizimden önce, yanıp sönmesin
+applyLook(readLook()); // ilk çizimden önce, yanıp sönmesin
 
 createRoot(document.getElementById("root")!).render(<App />);
