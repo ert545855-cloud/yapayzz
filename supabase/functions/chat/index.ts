@@ -14,6 +14,9 @@ const MAX_CHARS = 8000;
 const HISTORY = 20;
 
 const env = (k: string) => Deno.env.get(k) ?? "";
+// Anahtar başka bir adla eklenmişse de bulunur: OpenRouter anahtarları "sk-or-" ile başlar.
+const apiKey = () =>
+  (env("OPENROUTER_API_KEY") || Object.values(Deno.env.toObject()).find((v) => v.trim().startsWith("sk-or-")) || "").trim();
 const DAILY_LIMIT = Number(env("DAILY_LIMIT")) || 50;
 const MODELS: Record<string, string> = {
   hizli: env("MODEL_HIZLI") || "openrouter/auto",
@@ -37,11 +40,11 @@ const fail = (status: number, message: string) =>
 // Durum kontrolü: adresi tarayıcıda açınca anahtarın çalışıp çalışmadığını söyler, anahtarı göstermez.
 let status = { text: "", at: 0 };
 async function aiStatus(): Promise<string> {
-  const key = env("OPENROUTER_API_KEY");
+  const key = apiKey();
   if (!key) return "anahtar_yok";
   if (status.text && Date.now() - status.at < 60_000) return status.text;
   const res = await fetch("https://openrouter.ai/api/v1/key", {
-    headers: { Authorization: `Bearer ${key.trim()}` },
+    headers: { Authorization: `Bearer ${key}` },
     signal: AbortSignal.timeout(8000),
   }).catch(() => null);
   const info = res?.ok ? (await res.json().catch(() => null))?.data : null;
@@ -128,7 +131,7 @@ Deno.serve(async (req) => {
   if (!allowed) return fail(429, `Bugünkü ${DAILY_LIMIT} mesajlık hakkınız doldu. Yarın yenilenir.`);
 
   // 5. Yanıt kaynağı
-  const key = env("OPENROUTER_API_KEY").trim();
+  const key = apiKey();
   let chunks: AsyncGenerator<string>;
   if (!key) {
     chunks = demoStream(content);
