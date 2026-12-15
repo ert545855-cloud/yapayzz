@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { parseChart, parseMail, parseSkill, parseSlides, parseTable, saveCsv, saveDocx, savePptx, type Chart } from "../lib/blocks.ts";
+import { parseChart, parseMail, parseSkill, parseSlides, parseTable, toNumber, saveCsv, saveDocx, savePptx, type Chart } from "../lib/blocks.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 
 /** live: yanıt hâlâ yazılıyor, dosya düğmeleri kapalı. */
@@ -124,11 +124,11 @@ function ChartBlock({ text }: { text: string }) {
 }
 
 function Grid({ rows }: { rows: string[][] }) {
-  const numeric = (c: string) => /^-?[\d.,]+$/.test(c);
+  const numeric = (c: string) => Number.isFinite(toNumber(c));
   return (
     <div className="table-wrap"><table>
       <thead><tr>{rows[0].map((c, i) => <th key={i} className={rows[1] && numeric(rows[1][i] ?? "") ? "num" : ""}>{c}</th>)}</tr></thead>
-      <tbody>{rows.slice(1).map((r, n) => <tr key={n} className={/^toplam/i.test(r[0]) ? "sum" : ""}>{r.map((c, i) => <td key={i} className={numeric(c) ? "num" : ""}>{numeric(c) && Number.isFinite(Number(c)) ? format(Number(c)) : c}</td>)}</tr>)}</tbody>
+      <tbody>{rows.slice(1).map((r, n) => <tr key={n} className={/^toplam/i.test(r[0]) ? "sum" : ""}>{r.map((c, i) => <td key={i} className={numeric(c) ? "num" : ""}>{numeric(c) ? format(toNumber(c)) : c}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }

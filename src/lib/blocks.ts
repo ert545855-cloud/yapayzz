@@ -1,5 +1,12 @@
 // Yanıt içindeki özel blokların okunması ve dosyaya çevrilmesi.
 
+/** "18.000", "18.000,5", "12,5" ve "12.5" yazımlarını sayıya çevirir, sayı değilse NaN. */
+export function toNumber(text: string) {
+  const t = text.trim();
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(t)) return Number(t.replaceAll(".", "").replace(",", "."));
+  return /^-?\d+([.,]\d+)?$/.test(t) ? Number(t.replace(",", ".")) : NaN;
+}
+
 export interface Chart { kind: "bar" | "line"; title: string; unit: string; series: string[]; rows: { label: string; values: number[] }[] }
 export function parseChart(text: string): Chart | null {
   const c: Chart = { kind: "bar", title: "", unit: "", series: [], rows: [] };
@@ -13,7 +20,7 @@ export function parseChart(text: string): Chart | null {
     else if (head === "birim") c.unit = rest;
     else if (head === "seriler") c.series = rest.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 3);
     else {
-      const values = line.slice(at + 1).split(",").map((v) => Number(v.replace(/[^\d.-]/g, "")));
+      const values = line.slice(at + 1).split(",").map((v) => toNumber(v.replace(/[^\d.-]/g, "")));
       if (line.slice(at + 1).trim() && values.every(Number.isFinite)) c.rows.push({ label: line.slice(0, at).trim().replace(/^- /, ""), values });
     }
   }
@@ -64,8 +71,8 @@ export const fileName = (title: string, ext: string) =>
 export function saveCsv(rows: string[][], title: string) {
   // Türkçe Excel noktalı virgül bekler. Formül gibi başlayan hücreler metin olarak yazılır.
   const cell = (c: string) => {
-    const number = /^-?\d+([.,]\d+)?$/.test(c);
-    const safe = number ? c.replace(".", ",") : /^[=+@-]/.test(c) ? `'${c}` : c;
+    const n = toNumber(c);
+    const safe = Number.isFinite(n) ? String(n).replace(".", ",") : /^[=+@-]/.test(c) ? `'${c}` : c;
     return /[";\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
   };
   save(fileName(title, "csv"), new Blob([`﻿${rows.map((r) => r.map(cell).join(";")).join("\r\n")}`], { type: "text/csv;charset=utf-8" }));
