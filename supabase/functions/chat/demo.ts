@@ -56,7 +56,7 @@ Aylık gelirinizi ve sabit giderlerinizi yazarsanız haftalık sınırınızı h
 
 export function demoReply(question: string): string {
   const hit = SAMPLES.find((s) => s.match.test(question));
-  const note = "*Bu hazır bir örnek yanıttır. Yapay zeka henüz bağlanmadı.*";
+  const note = "*Bu hazır bir örnek yanıttır. Gerçek yanıt için hesap açın.*";
   if (hit) return `${note}\n\n${hit.reply}`;
-  return `${note}\n\nSorunuz ulaştı. Yapay zeka bağlandığında yanıtı burada, yazıldıkça göreceksiniz.\n\nŞimdilik başlangıç ekranındaki örnek sorulardan birini deneyebilirsiniz.`;
+  return `${note}\n\nDemoda yalnızca hazır yanıtlar var. Kendi sorunuzu sormak için hesap açın.\n\nŞimdilik başlangıç ekranındaki örnek sorulardan birini deneyebilirsiniz.`;
 }

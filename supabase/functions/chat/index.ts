@@ -17,15 +17,22 @@ const env = (k: string) => Deno.env.get(k) ?? "";
 // Anahtar başka bir adla eklenmişse de bulunur: OpenRouter anahtarları "sk-or-" ile başlar.
 const apiKey = () =>
   (env("OPENROUTER_API_KEY") || Object.values(Deno.env.toObject()).find((v) => v.trim().startsWith("sk-or-")) || "").trim();
-const DAILY_LIMIT = Number(env("DAILY_LIMIT")) || 50;
-const MODELS: Record<string, string> = {
-  hizli: env("MODEL_HIZLI") || "openrouter/auto",
-  derin: env("MODEL_DERIN") || "openrouter/auto",
+const DAILY_LIMIT = Number(env("DAILY_LIMIT")) || 15;
+// Virgülle en fazla 3 model yazılır: ilki yanıt vermezse sıradaki denenir.
+const models = (k: string, fallback: string) => (env(k) || fallback).split(",").map((m) => m.trim()).filter(Boolean).slice(0, 3);
+const MODELS: Record<string, string[]> = {
+  hizli: models("MODEL_HIZLI", "meta/muse-ember-1.1:free,nvidia/nemotron-3-ultra-550b-a55b:free,openrouter/free"),
+  derin: models("MODEL_DERIN", "nvidia/nemotron-3-ultra-550b-a55b:free,meta/muse-ember-1.1:free,openrouter/free"),
 };
+const isFree = Object.values(MODELS).flat().every((m) => m.endsWith(":free") || m === "openrouter/free");
 const SYSTEM = env("SYSTEM_PROMPT") ||
   "Adın Consilia. Kullanıcının karar vermesine yardım eden bir danışmansın. " +
-    "Kullanıcının dilinde, açık ve kısa yanıt ver. Emin olmadığın bilgiyi belirt. " +
+    "Kullanıcının dilinde, yazım hatası yapmadan, 'siz' diye hitap ederek açık yanıt ver. Emin olmadığın bilgiyi belirt. " +
     "Hukuk, sağlık ve finans konularında son kararın bir uzmana danışılarak verilmesi gerektiğini hatırlat.";
+const STYLE: Record<string, string> = {
+  hizli: " Yanıtı kısa tut, en önemli noktaları söyle.",
+  derin: " Konuyu ayrıntılı ele al: seçenekleri, riskleri ve sonuçları karşılaştır, sonunda bir öneri ver.",
+};
 
 const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -52,6 +59,7 @@ async function aiStatus(): Promise<string> {
     : res.status === 401 || res.status === 403 ? "anahtar_gecersiz"
     : !info ? `openrouter_hatasi_${res.status}`
     : info.limit_remaining !== null && info.limit_remaining <= 0 ? "harcama_limiti_doldu"
+    : isFree ? "hazir_ucretsiz"
     : info.is_free_tier ? "anahtar_gecerli_bakiye_yuklenmemis"
     : "hazir";
   status = { text, at: Date.now() };
@@ -142,11 +150,11 @@ Deno.serve(async (req) => {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
       body: JSON.stringify({
-        model: MODELS[mode],
+        models: MODELS[mode],
         stream: true,
-        max_tokens: 2000,
+        max_tokens: 4000,
         messages: [
-          { role: "system", content: SYSTEM },
+          { role: "system", content: SYSTEM + STYLE[mode] },
           ...(past ?? []).reverse(),
           { role: "user", content },
         ],
@@ -155,6 +163,8 @@ Deno.serve(async (req) => {
     }).catch(() => null);
     if (!upstream?.ok || !upstream.body) {
       console.error("model yanıt vermedi", upstream?.status, await upstream?.text().catch(() => ""));
+      if (upstream?.status === 429) return fail(429, "Yapay zeka şu an çok yoğun veya ücretsiz kullanım sınırı doldu. Birkaç dakika sonra yeniden deneyin.");
+      if (upstream?.status === 402) return fail(502, "Yapay zeka hesabının bakiyesi bitti. Site yöneticisinin bakiye yüklemesi gerekiyor.");
       return fail(502, "Yapay zeka şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
     }
     chunks = modelStream(upstream.body);

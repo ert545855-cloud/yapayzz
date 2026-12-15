@@ -148,7 +148,7 @@ export function Chat({ backend, theme, onTheme, onSignOut }: Props) {
       )}
       <Composer value={draft} onChange={setDraft} mode={mode} onMode={setMode} busy={live !== null}
         onSend={() => send(draft)} onStop={() => abort.current?.abort()} focusKey={activeId ?? "new"} />
-      <p className="fineprint">Consilia hata yapabilir, bilgileri doğrulayın.</p>
+      <p className="fineprint">Hata yapabilir. Özel bilgilerinizi yazmayın.</p>
     </div>
   );
 
