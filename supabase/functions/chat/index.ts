@@ -1,0 +1,174 @@
+// Consilia sohbet fonksiyonu.
+// OPENROUTER_API_KEY tanımlı değilse örnek yanıt döner.
+// Anahtarı Supabase > Edge Functions > Secrets bölümüne ekleyince gerçek modele geçer.
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { demoReply } from "./demo.ts";
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const MAX_CHARS = 8000;
+const HISTORY = 20;
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+const DAILY_LIMIT = Number(env("DAILY_LIMIT")) || 50;
+const MODELS: Record<string, string> = {
+  hizli: env("MODEL_HIZLI") || "openrouter/auto",
+  derin: env("MODEL_DERIN") || "openrouter/auto",
+};
+const SYSTEM = env("SYSTEM_PROMPT") ||
+  "Adın Consilia. Kullanıcının karar vermesine yardım eden bir danışmansın. " +
+    "Kullanıcının dilinde, açık ve kısa yanıt ver. Emin olmadığın bilgiyi belirt. " +
+    "Hukuk, sağlık ve finans konularında son kararın bir uzmana danışılarak verilmesi gerektiğini hatırlat.";
+
+const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const fail = (status: number, message: string) =>
+  new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { ...CORS, "Content-Type": "application/json" },
+  });
+
+async function* demoStream(question: string) {
+  for (const part of demoReply(question).split(/(?<=\s)/)) {
+    yield part;
+    await new Promise((r) => setTimeout(r, 18));
+  }
+}
+
+async function* modelStream(body: ReadableStream<Uint8Array>) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") return;
+        const json = JSON.parse(data);
+        if (json.error) throw new Error(json.error.message ?? "model hatası");
+        const text = json.choices?.[0]?.delta?.content;
+        if (text) yield text as string;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return fail(405, "Bu adres yalnızca mesaj göndermek içindir.");
+
+  // 1. Kimlik: oturum jetonunu Supabase'e doğrulat
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return fail(401, "Oturum bulunamadı. Yeniden giriş yapın.");
+  const { data: auth, error: authError } = await admin.auth.getUser(token);
+  if (authError || !auth.user) return fail(401, "Oturumun süresi doldu. Yeniden giriş yapın.");
+  const userId = auth.user.id;
+
+  // 2. Girdi
+  const input = await req.json().catch(() => null);
+  const content = typeof input?.content === "string" ? input.content.trim() : "";
+  const conversationId = input?.conversation_id;
+  const mode = input?.mode === "derin" ? "derin" : "hizli";
+  if (!content) return fail(400, "Boş mesaj gönderilemez.");
+  if (content.length > MAX_CHARS) return fail(400, `Mesaj en fazla ${MAX_CHARS} karakter olabilir.`);
+  if (typeof conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(conversationId)) {
+    return fail(400, "Sohbet bulunamadı.");
+  }
+
+  // 3. Sohbet bu kullanıcıya mı ait?
+  const { data: conversation } = await admin.from("conversations").select("id")
+    .eq("id", conversationId).eq("user_id", userId).maybeSingle();
+  if (!conversation) return fail(404, "Sohbet bulunamadı.");
+
+  // 4. Günlük hak
+  const { data: allowed, error: quotaError } = await admin.rpc("consume_quota", {
+    p_user: userId,
+    p_limit: DAILY_LIMIT,
+  });
+  if (quotaError) return fail(500, "Kullanım hakkı okunamadı. Biraz sonra yeniden deneyin.");
+  if (!allowed) return fail(429, `Bugünkü ${DAILY_LIMIT} mesajlık hakkınız doldu. Yarın yenilenir.`);
+
+  // 5. Yanıt kaynağı
+  const key = env("OPENROUTER_API_KEY");
+  let chunks: AsyncGenerator<string>;
+  if (!key) {
+    chunks = demoStream(content);
+  } else {
+    const { data: past } = await admin.from("messages").select("role, content")
+      .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(HISTORY);
+    const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
+      body: JSON.stringify({
+        model: MODELS[mode],
+        stream: true,
+        max_tokens: 2000,
+        messages: [
+          { role: "system", content: SYSTEM },
+          ...(past ?? []).reverse(),
+          { role: "user", content },
+        ],
+      }),
+      signal: req.signal,
+    }).catch(() => null);
+    if (!upstream?.ok || !upstream.body) {
+      console.error("model yanıt vermedi", upstream?.status, await upstream?.text().catch(() => ""));
+      return fail(502, "Yapay zeka şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
+    }
+    chunks = modelStream(upstream.body);
+  }
+
+  const { error: saveError } = await admin.from("messages")
+    .insert({ conversation_id: conversationId, role: "user", content });
+  if (saveError) return fail(500, "Mesaj kaydedilemedi. Yeniden deneyin.");
+
+  // 6. Akıt, bitince (veya durdurulunca) kaydet
+  const encoder = new TextEncoder();
+  let answer = "";
+  let saved = false;
+  const save = async () => {
+    if (saved || !answer) return;
+    saved = true;
+    const { error } = await admin.from("messages")
+      .insert({ conversation_id: conversationId, role: "assistant", content: answer });
+    if (error) console.error("yanıt kaydedilemedi", error.message);
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await chunks.next();
+        if (done) {
+          await save();
+          controller.close();
+          return;
+        }
+        answer += value;
+        controller.enqueue(encoder.encode(value));
+      } catch (e) {
+        console.error("akış kesildi", e);
+        await save();
+        controller.error(e);
+      }
+    },
+    async cancel() {
+      await save();
+      await chunks.return(undefined);
+    },
+  });
+  return new Response(stream, {
+    headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+});
