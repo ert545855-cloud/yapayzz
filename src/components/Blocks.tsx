@@ -3,8 +3,10 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { parseChart, parseMail, parseSkill, parseSlides, parseTable, toNumber, saveCsv, saveDocx, savePptx, type Chart } from "../lib/blocks.ts";
 import type { Ratio } from "../lib/film.ts";
+import { savePdf, saveSlidesPdf, saveTablePdf } from "../lib/pdf.ts";
 import { CodeBlock } from "./Code.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { SongBlock } from "./Song.tsx";
 import { ImageBlock, VideoBlock } from "./Media.tsx";
 
 export interface BlockTools {
@@ -16,6 +18,10 @@ export interface BlockTools {
   ask?: (text: string) => void;
   /** Yeni gelen uygulama hata verirse düzeltmeyi kendisi ister (bir kez). */
   autoFix?: boolean;
+  /** Sohbetteki tablolar, Python'un okuyacağı dosyalar olarak */
+  tables?: () => Promise<{ file: string; csv: string }[]>;
+  /** Gerçek sesle söyletme açıksa */
+  sing?: (lyrics: string, style: string, make: boolean) => Promise<string | null>;
   images?: {
     saved(prompt: string, ratio: Ratio): Promise<{ url: string; version: number } | null>;
     make(prompt: string, ratio: Ratio, version: number, onWait: (seconds: number) => void): Promise<string>;
@@ -39,11 +45,11 @@ export function CopyButton({ text, label = "Kopyala", bare }: { text: () => stri
   );
 }
 
-function Download({ label, run }: { label: string; run: () => Promise<void> | void }) {
+export function Download({ label, run, minor }: { label: string; run: () => Promise<void> | void; minor?: boolean }) {
   const { live } = useContext(BlockContext);
   const [state, setState] = useState<"" | "busy" | "error">("");
   return (
-    <button type="button" className="act main" disabled={live || state === "busy"} onClick={async () => {
+    <button type="button" className={minor ? "act" : "act main"} disabled={live || state === "busy"} onClick={async () => {
       setState("busy");
       try { await run(); setState(""); } catch (e) { console.error(e); setState("error"); }
     }}>
@@ -153,7 +159,7 @@ function TableBlock({ text }: { text: string }) {
   const rows = parseTable(text);
   const [title] = useState("Tablo");
   return (
-    <Card icon="table" title={title} actions={<><Download label="Excel için indir" run={() => saveCsv(rows, title)} /><CopyButton text={() => rows.map((r) => r.join("\t")).join("\n")} /></>}>
+    <Card icon="table" title={title} actions={<><Download label="Excel için indir" run={() => saveCsv(rows, title)} /><Download minor label="PDF" run={() => saveTablePdf(rows, title)} /><CopyButton text={() => rows.map((r) => r.join("\t")).join("\n")} /></>}>
       {rows.length ? <Grid rows={rows} /> : <p className="card-pad muted">Tablo hazırlanıyor…</p>}
     </Card>
   );
@@ -162,7 +168,7 @@ function TableBlock({ text }: { text: string }) {
 function SlidesBlock({ text }: { text: string }) {
   const slides = parseSlides(text);
   return (
-    <Card icon="slides" title={`Sunum, ${slides.length} slayt`} actions={<><Download label="PowerPoint indir" run={() => savePptx(slides)} /><CopyButton text={() => text} /></>}>
+    <Card icon="slides" title={`Sunum, ${slides.length} slayt`} actions={<><Download label="PowerPoint indir" run={() => savePptx(slides)} /><Download minor label="PDF" run={() => saveSlidesPdf(slides)} /><CopyButton text={() => text} /></>}>
       <div className="slides" tabIndex={0} aria-label="Slaytlar">
         {slides.map((s, i) => (
           <article key={i} className={i ? "" : "cover"}>
@@ -181,7 +187,7 @@ function DocBlock({ text }: { text: string }) {
   const title = text.match(/^#\s+(.+)/m)?.[1] ?? "Belge";
   return (
     <Card icon="doc" title={title} actions={<>
-      <Download label="Word indir" run={() => saveDocx(text)} /><CopyButton text={() => text} />
+      <Download label="PDF indir" run={() => savePdf(text)} /><Download minor label="Word" run={() => saveDocx(text)} /><CopyButton text={() => text} />
       <button type="button" className="act" onClick={() => setOpen(!open)}>{open ? "Daralt" : "Tamamını göster"}</button>
     </>}>
       <div className={`paper prose ${open ? "open" : ""}`}><Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown></div>
@@ -228,6 +234,7 @@ export function Block({ lang, text }: { lang: string; text: string }) {
     case "eposta": case "e-posta": return <MailBlock text={text} />;
     case "gorsel": case "görsel": return <ImageBlock text={text} />;
     case "video": return <VideoBlock text={text} />;
+    case "sarki": case "şarkı": return <SongBlock text={text} />;
     case "beceri": return <SkillBlock text={text} />;
   }
   return <CodeBlock lang={lang} text={text} />;

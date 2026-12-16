@@ -99,10 +99,10 @@ Toplam ve ortalamaları iki kez hesapla; veri büyükse hesabı yapan kısa bir 
   },
   {
     id: "belge", name: "Belge", icon: "doc", group: "Üretim",
-    description: "Rapor, dilekçe, teklif veya plan yazar. Word olarak indirilir.",
+    description: "Rapor, dilekçe, teklif veya plan yazar. PDF veya Word olarak indirilir.",
     example: "Küçük bir kafe için iki sayfalık iş planı hazırla",
-    when: /(rapor|dilekçe|belge|teklif mektubu|iş planı|word|makale|sözleşme taslağı)\S* .*(yaz|hazırla|oluştur|yap)/,
-    instructions: `Kullanıcı paylaşılacak bir belge istiyor. Belgenin tamamını tek bir kod bloğu içinde ver, bloğun dili "belge" olsun.
+    when: /(rapor|dilekçe|belge|pdf|teklif mektubu|iş planı|word|makale|sözleşme taslağı)\S* .*(yaz|hazırla|oluştur|yap)/,
+    instructions: `Kullanıcı paylaşılacak bir belge istiyor; uygulama onu PDF ve Word olarak indirtir, "PDF oluşturamam" deme. Önceki yanıtı PDF yapmanı isterse içeriğini eksiksiz belgeye taşı. Belgenin tamamını tek bir kod bloğu içinde ver, bloğun dili "belge" olsun.
 Blok içinde markdown kullan: ilk satır "# Başlık", bölümler "## ", maddeler "- ". Önce sonucu ve okuyandan ne istendiğini yaz, sonra gerekçeyi. Her bölüm tek iş yapsın.
 Bilmediğin kişi, tarih ve tutarları [köşeli parantez] ile boş bırak, uydurma. Bloktan sonra en fazla bir cümleyle doldurulacak yerleri söyle.`,
   },
@@ -169,6 +169,30 @@ metin: ...
 Oran dikey, yatay veya kare; müzik sakin, enerjik veya yok olabilir. Renk satırına zemin ve vurgu için iki hex yaz, aralarında güçlü karşıtlık olsun.
 4-7 sahne yap, her sahne 2-5 saniye sürsün, toplam istenen süreyi tutsun (belirtilmediyse 15 saniye). "metin" en fazla 6 kelime, "alt" en fazla 10 kelime; "alt" ve "görsel" isteğe bağlı. En fazla 3 sahnede "görsel" kullan, İngilizce yaz. İlk sahne merak uyandırsın, son sahne tek bir çağrı olsun. Bilmediğin adres, fiyat veya tarihi uydurma, [köşeli parantez] ile bırak.
 Bloktan sonra en fazla bir cümle yaz.`,
+  },
+  {
+    id: "sarki", name: "Şarkı", icon: "music", group: "Üretim",
+    description: "Söz yazar, besteler ve dinletir. MP3 olarak indirilir.",
+    example: "Deniz kenarında geçen bir yaz aşkı için pop şarkı yap",
+    when: /((şarkı|türkü|beste|ninni|marş|jingle|müzik)\S*( \S+){0,5} (yap|yaz|bestele|oluştur|üret|söyle|hazırla)|bestele)/,
+    instructions: `Özgün bir şarkı yaz; uygulama onu besteleyip çalar. Tek bir kod bloğu ver, bloğun dili "sarki" olsun. Biçim:
+başlık: Deniz Kokusu
+tarz: pop
+tempo: 96
+ton: Am
+stil: İngilizce, tek cümle: tür, duygu, çalgılar, vokal tarifi (örnek: warm Turkish pop, acoustic guitar, soft female vocal)
+[Giriş]
+akor: Am F C G
+[Kıta 1]
+akor: Am F C G
+Birinci söz satırı
+İkinci söz satırı
+[Nakarat]
+akor: F G Am C
+Nakarat satırı
+tarz şunlardan biri: pop, rock, rap, elektronik, türkü, arabesk, balad, ninni, caz. Akorları C, Dm, F#m, G7 gibi İngilizce adlarla yaz; her satırda 2 veya 4 akor olsun ve tona uysun. Tempo 60-150.
+Düzen: Giriş, Kıta 1, Nakarat, Kıta 2, Nakarat, istenirse Köprü ve son Nakarat. Her kıta ve nakarat 4 satır, her satır 6-12 hece olsun; aynı bölümün satırları yakın hecede olsun. Nakarat akılda kalan tek bir fikre dayansın ve her seferinde aynı yazılsın. Kafiye doğal olsun, anlam kafiyeye feda edilmesin.
+Sözler tamamen özgün olsun. Var olan bir şarkının sözünü veya bir sanatçının sesini taklit etme; istenirse benzer duyguda özgün bir şarkı yaz. Bloktan sonra en fazla bir cümle yaz.`,
   },
   {
     id: "uygulama", name: "Uygulama yap", icon: "app", group: "Kod", coding: true,

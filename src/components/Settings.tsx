@@ -86,7 +86,7 @@ export function Settings(p: Props) {
             </form>
           )}
 
-          {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} noFix={p.me.settings.autoFixOff === true} onSwitch={p.onSwitch} />}
+          {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} noFix={p.me.settings.autoFixOff === true} noAuto={p.me.settings.autoOff === true} onSwitch={p.onSwitch} />}
 
           {tab === "data" && <div className="lines">
             <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.plan ? `${p.plan.used.messages} / ${limits!.messages}` : "…"}</b></div>
@@ -110,7 +110,7 @@ export function Settings(p: Props) {
   );
 }
 
-function MemoryTab({ backend, off, noFix, onSwitch }: { backend: Backend; off: boolean; noFix: boolean; onSwitch: (change: Saved) => Promise<void> }) {
+function MemoryTab({ backend, off, noFix, noAuto, onSwitch }: { backend: Backend; off: boolean; noFix: boolean; noAuto: boolean; onSwitch: (change: Saved) => Promise<void> }) {
   const [list, setList] = useState<Memory[] | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -120,6 +120,8 @@ function MemoryTab({ backend, off, noFix, onSwitch }: { backend: Backend; off: b
     <div className="stack">
       <div className="lines"><div><span><strong>Sohbetler arasında hatırla</strong><small>İşiniz, projeleriniz ve tercihleriniz gibi bilgileri not eder. Sağlık, şifre gibi özel bilgileri kaydetmemesi istenir.</small></span>
         <button type="button" className="switch-button" role="switch" aria-checked={!off} aria-label="Hafıza" onClick={() => run(() => onSwitch({ memoryOff: !off }))}><i className="switch-dot" /></button></div>
+        <div><span><strong>Gerekince kendisi araştırsın</strong><small>Hava, döviz, haber gibi güncel sorularda ilgili kaynağa ve internete kendiliğinden bakar. "Takvimimde ne var?" derseniz bağlı takviminizi okur.</small></span>
+          <button type="button" className="switch-button" role="switch" aria-checked={!noAuto} aria-label="Gerekince kendisi araştırsın" onClick={() => run(() => onSwitch({ autoOff: !noAuto }))}><i className="switch-dot" /></button></div>
         <div><span><strong>Hatasını kendi düzeltsin</strong><small>Yaptığı uygulama açılışta hata verirse bir kez kendisi düzeltir. Bu, 1 mesaj hakkı kullanır.</small></span>
           <button type="button" className="switch-button" role="switch" aria-checked={!noFix} aria-label="Hatasını kendi düzeltsin" onClick={() => run(() => onSwitch({ autoFixOff: !noFix }))}><i className="switch-dot" /></button></div></div>
       <form className="add-row" onSubmit={(e) => { e.preventDefault(); const v = text.trim(); if (v) run(async () => { const m = await backend.addMemory(v); setList((l) => [m, ...(l ?? [])]); setText(""); }); }}>

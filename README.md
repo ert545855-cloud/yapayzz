@@ -3,7 +3,7 @@
 Karar vermeden önce danışılan yapay zeka asistanı. Yapay zeka OpenRouter üzerinden ücretsiz modellerle çalışır. Demo modunda örnek yanıt döner.
 
 - **Temalar:** 8 hazır tema, kendi vurgu rengi, yazı boyutu ve yazı tipi. Hesaba kaydedilir.
-- **Beceriler:** 37 hazır beceri (kod, derin düşünme, araştırma, öğretme dahil) ve kullanıcının kendi becerileri. Görsel, müzikli kısa video, çalışan web uygulaması, Word belgesi, PowerPoint sunumu, tablo ve grafik üretir.
+- **Beceriler:** 38 hazır beceri (kod, derin düşünme, araştırma, öğretme dahil) ve kullanıcının kendi becerileri. Görsel, müzikli kısa video, çalışan web uygulaması, Word belgesi, PowerPoint sunumu, tablo ve grafik üretir.
 - **Dosyalar:** PDF, Word, Excel, PowerPoint, yazı ve fotoğraf. Metin tarayıcıda okunur, dosyanın aslı yüklenmez; fotoğraflar küçültülüp kullanıcının özel klasörüne konur.
 - **Danışma kurulu:** Üç model birbirinden habersiz yanıt verir, sonuç tek karara dönüşür. 4 mesaj hakkı kullanır.
 - **Projeler, hafıza, sohbet paylaşma, sesli yazma ve okuma, ana ekrana yükleme.**
@@ -36,6 +36,7 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 | `EK_MODELLER` | Premium üyelerin seçebileceği ek modeller: `Consilia Saga=openai/...`. Bakiye harcar | Yok |
 | `TAVILY_API_KEY` | İnternet aramasını açar. [tavily.com](https://tavily.com) ayda 1.000 ücretsiz arama verir | Arama kapalı |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Görselleri Cloudflare Workers AI çizer, sıra beklenmez | Pollinations: kişi başı 45 saniyede bir görsel |
+| `SARKI_LIMIT` | Premium üyelere günde bu kadar şarkıyı gerçek sesle söyletme hakkı. MiniMax Music 2.6, şarkı başına 0,15 dolar, Cloudflare AI Gateway kredisinden düşer | 0 (kapalı) |
 | `IMAGE_LIMIT` | Kişi başı günlük görsel | 20 |
 | `DAILY_LIMIT` | Ücretsiz planda günlük mesaj | 15 |
 | `PREMIUM_LIMIT`, `PREMIUM_IMAGE_LIMIT` | Premium planda günlük mesaj ve görsel | 100, 60 |
@@ -56,6 +57,13 @@ Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/inde
 - Ayarlar > Hesap bölümünde modellerin başka şirketlerin modelleri üzerinde çalıştığı yazar. Bu satırı kaldırmayın: kullanıcı verisinin kime gittiği bilinmelidir.
 - `YONETICI` ayarındaki hesap **Planlar** sayfasında üye e-postasıyla Premium verir veya kaldırır. Süre bitince hesap kendiliğinden ücretsiz plana döner.
 - Ödeme sonrası Premium elle açılır. Ödeme kuruluşundan otomatik bildirim almak için ayrı bir bağlantı yazılmalıdır.
+
+## Güncel bilgi, tablolar, şarkı ve PDF
+
+- **Kaynak seçimi:** Hava, döviz, kripto, haber ve bağlı uygulamalar mesajdan tanınır. Bunların dışında model gerekli görürse `<ara>` ile arama ister; bu, OpenRouter'da ikinci bir istek harcar ama kullanıcıdan tek hak düşer.
+- **Tablolar:** Excel ve CSV'nin tamamı saklanır (en fazla 1 milyon karakter). Modele yalnızca başı gider; hesabı tarayıcıda çalışan Python (pandas) tablonun tamamıyla yapar.
+- **Şarkı:** Besteyi `src/lib/song.ts` tarayıcıda hesaplar, hiçbir servise gitmez. Gerçek ses için `SARKI_LIMIT` gerekir.
+- **PDF:** `src/lib/pdf.ts` tarayıcıda üretir.
 
 ## Sesli konuşma
 

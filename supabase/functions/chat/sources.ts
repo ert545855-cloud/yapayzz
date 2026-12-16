@@ -291,6 +291,27 @@ async function page(link: string): Promise<string> {
 
 export const linksIn = (q: string) => [...new Set(q.match(/https:\/\/[^\s<>"')\]]+/g) ?? [])].slice(0, 2).map((x) => x.replace(/[.,;:!?]+$/, ""));
 
+// Mesaja göre kendiliğinden açılan kaynaklar. Kişisel olanlar yalnızca bağlıysa kullanılır.
+const AUTO: [string, RegExp, string?][] = [
+  ["hava", /(hava (durumu|nasıl|kaç)|havalar nasıl|havası nasıl|yağmur yağ|kar yağ|kaç derece|şemsiye (al|gerek))/],
+  ["doviz", /(döviz|merkez bankası kur|(dolar|euro|avro|sterlin|frank)( \S+){0,3} (kaç|ne kadar|kuru))/],
+  ["kripto", /(bitcoin|\bbtc\b|ethereum|kripto)( \S+){0,4} (kaç|fiyat|ne kadar|düş|yüksel|durum)/],
+  ["haber", /(son dakika|haberler|haberleri|gündemde ne|bugün neler? oldu)/],
+  ["takvim", /(takvimim|randevularım|toplantılarım|(bugün|yarın|bu hafta)( \S+){0,2} programım)/, "google"],
+  ["gmail", /(gmail|maillerim|mailim|e-?postalarım|gelen kutu)/, "google"],
+  ["drive", /drive('|\b)/, "google"],
+  ["notion", /notion/, "notion"], ["github", /(github|repomda|reposunda|commitlerim)/, "github"], ["todoist", /(todoist|görevlerim)/, "todoist"],
+  ["linear", /\blinear\b/, "linear"], ["airtable", /airtable/, "airtable"],
+];
+export async function autoSources(db: SupabaseClient, user: string, q: string): Promise<string[]> {
+  const t = q.slice(0, 600).toLocaleLowerCase("tr"), plain = q.slice(0, 600).toLowerCase();
+  const hits = AUTO.filter(([, when]) => when.test(t) || when.test(plain));
+  if (!hits.length) return [];
+  const { data } = hits.some((x) => x[2]) ? await db.from("connections").select("provider").eq("user_id", user) : { data: [] };
+  const own = new Set((data ?? []).map((x) => x.provider));
+  return hits.filter((x) => !x[2] || own.has(x[2])).map((x) => x[0]).slice(0, 3);
+}
+
 export async function readSources(ids: string[], db: SupabaseClient, user: string, q: string, deep = false): Promise<Found[]> {
   const all: Record<string, [string, () => Promise<string>]> = {
     gmail: ["Gmail", () => gmail(db, user, q)],

@@ -1,7 +1,7 @@
 // Kullanıcının planı ve günlük kullanımı. Yönetici (YONETICI ayarındaki e-postalar) buradan Premium verir ve kaldırır.
 // Ayarlar: YONETICI = e-posta,e-posta   PREMIUM_FIYAT = "199 TL / ay"   ODEME_LINKI = https://...
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { isBoss, planOf, PLANS } from "../_shared/plan.ts";
+import { isBoss, planOf, PLANS, SONGS } from "../_shared/plan.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
     const link = env("ODEME_LINKI");
     return reply({
       premium: plan.premium, until: plan.until, limits: PLANS, used: { messages: used?.count ?? 0, images: used?.images ?? 0 },
-      price: env("PREMIUM_FIYAT").slice(0, 40), link: /^https:\/\//.test(link) ? link : "", admin: boss,
+      price: env("PREMIUM_FIYAT").slice(0, 40), link: /^https:\/\//.test(link) ? link : "", admin: boss, songs: SONGS,
     });
   }
 

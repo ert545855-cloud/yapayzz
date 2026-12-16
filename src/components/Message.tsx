@@ -3,6 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fenceHtml } from "../../supabase/functions/_shared/text.ts";
 import type { FileRef, Meta } from "../lib/backend.ts";
+import { savePdf } from "../lib/pdf.ts";
 import { canSpeak, hush, speak } from "../lib/voice.ts";
 import { Block, CopyButton } from "./Blocks.tsx";
 import { Icon } from "./Icon.tsx";
@@ -55,14 +56,30 @@ export function Think({ text, seconds }: { text: string; seconds?: number }) {
   );
 }
 
-interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void; id?: string; vote?: number; onVote?: (id: string, vote: number, extra?: VoteExtra) => Promise<{ learned?: string }>; onAsk?: (text: string) => void }
+function PdfButton({ text }: { text: string }) {
+  const [busy, setBusy] = useState(false);
+  return <button type="button" className="act bare" disabled={busy} aria-label="PDF olarak indir" title="PDF olarak indir" onClick={async () => { setBusy(true); try { await savePdf(text); } catch (e) { console.error(e); } finally { setBusy(false); } }}><Icon name="doc" size={18} /></button>;
+}
 
-export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory, id, vote, onVote, onAsk }: Props) {
+interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void; id?: string; vote?: number; onVote?: (id: string, vote: number, extra?: VoteExtra) => Promise<{ learned?: string }>; onAsk?: (text: string) => void; onEdit?: (id: string, text: string) => void }
+
+export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory, id, vote, onVote, onAsk, onEdit }: Props) {
+  const [draft, setDraft] = useState<string | null>(null);
   if (role === "user") {
+    if (draft !== null) {
+      return (
+        <form className="msg-edit" onSubmit={(e) => { e.preventDefault(); const t = draft.trim(); setDraft(null); if (t && t !== content) onEdit?.(id!, t); }}>
+          <textarea autoFocus value={draft} maxLength={12000} rows={Math.min(8, Math.max(2, Math.ceil(draft.length / 40)))} onChange={(e) => setDraft(e.target.value)} aria-label="Mesajı düzenle" onKeyDown={(e) => { if (e.key === "Escape") setDraft(null); }} />
+          <small>Bu mesajdan sonraki yanıtlar silinir ve yeniden sorulur.</small>
+          <div><button type="button" className="act" onClick={() => setDraft(null)}>Vazgeç</button><button className="act main" disabled={!draft.trim() || draft.trim() === content}>Yeniden sor</button></div>
+        </form>
+      );
+    }
     return (
       <div className="from-user">
         {meta?.files && <div className="files">{meta.files.map((f) => <FileChip key={f.id} file={f} />)}</div>}
         <div className="msg-user"><span className="sr-only">Siz: </span>{content}</div>
+        {onEdit && id && <button type="button" className="act bare" onClick={() => setDraft(content)} aria-label="Mesajı düzenle" title="Mesajı düzenle"><Icon name="edit" size={17} /></button>}
       </div>
     );
   }
@@ -81,6 +98,7 @@ export const Message = memo(function Message({ role, content, meta, live, onAgai
       {!live && (
         <div className="msg-foot">
           <CopyButton bare text={() => content} label="Yanıtı kopyala" />
+          <PdfButton text={content} />
           {canSpeak && <Speak text={content} />}
           {onAgain && <button type="button" className="act bare" onClick={onAgain} aria-label="Yeniden yanıtla" title="Yeniden yanıtla"><Icon name="refresh" size={18} /></button>}
           {id && onVote && <Vote value={vote} onVote={(v, extra) => onVote(id, v, extra)} onAgain={onAgain} />}

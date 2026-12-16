@@ -6,6 +6,8 @@ export const PLANS = {
   free: { messages: num("DAILY_LIMIT", 15), images: num("IMAGE_LIMIT", 20) },
   premium: { messages: num("PREMIUM_LIMIT", 100), images: num("PREMIUM_IMAGE_LIMIT", 60) },
 };
+/** Gerçek sesle şarkı: şarkı başına ücretli olduğu için kapalı gelir, yalnızca Premium üyelere açılır. */
+export const SONGS = num("SARKI_LIMIT", 0);
 export interface Plan { premium: boolean; until: string | null; messages: number; images: number }
 
 export async function planOf(db: SupabaseClient, user: string): Promise<Plan> {

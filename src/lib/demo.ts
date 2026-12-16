@@ -8,6 +8,55 @@ const BY_SKILL: Record<string, string> = {
 - **Deneme ucuz:** tezgâhta günde 40 bardağı geçerseniz talep var demektir.
 
 **Emin olmadığım:** gider ve kâr rakamları örnek. Sizin kira ve fiyatınızla sonuç değişir.`,
+  sarki: `${F}sarki
+başlık: Deniz Kokusu
+tarz: pop
+tempo: 98
+ton: Am
+stil: warm Turkish summer pop, acoustic guitar, soft female vocal
+[Giriş]
+akor: Am F C G
+[Kıta 1]
+akor: Am F C G
+Sahilde bir sabah, uyanmış martılar
+Cebimde tuzlu taş, aklımda sen varsın
+Dalgalar yazıyor kumlara adını
+Silinse de yine baştan başlarsın
+[Nakarat]
+akor: F G Am C
+Deniz kokusu kaldı ellerimde
+Bir yaz sığdırdık küçücük bir güne
+Sen gittin, ışık kaldı pencerede
+Deniz kokusu hâlâ üzerimde
+[Kıta 2]
+akor: Am F C G
+Eski bir şemsiye, iki boş sandalye
+Çayımız soğurken konuştuk saatlerce
+Şimdi her akşam aynı yerdeyim ben
+Belki dönersin diye bir gün böyle
+[Nakarat]
+akor: F G Am C
+Deniz kokusu kaldı ellerimde
+Bir yaz sığdırdık küçücük bir güne
+Sen gittin, ışık kaldı pencerede
+Deniz kokusu hâlâ üzerimde
+${F}`,
+  veri: `Üç ürünün aylık satış toplamını ve en iyi ayını hesaplıyorum. Kendi tablonuzu **+** ile ekleyebilirsiniz.
+
+${F}python
+# satis.py
+import pandas as pd
+import matplotlib.pyplot as plt
+
+df = pd.DataFrame({"Ay": ["Ocak", "Şubat", "Mart"], "Kahve": [120, 150, 180], "Çay": [90, 80, 85], "Tatlı": [40, 65, 70]}).set_index("Ay")
+print("Ürün toplamları")
+print(df.sum().to_string())
+print("En iyi ay:", df.sum(axis=1).idxmax())
+df.plot(kind="bar", rot=0, title="Aylık satış", ylabel="Adet")
+plt.show()
+${F}
+
+"Çalıştır" deyince sonuç ve grafik çıkar.`,
   hata: `**Neden:** Listede 3 eleman var, döngü ise \`range(4)\` ile dördüncüyü de istiyor.
 
 **Düzeltme**

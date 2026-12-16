@@ -1,7 +1,8 @@
 // Yüklenen dosyayı tarayıcıda okur: metni çıkarır, fotoğrafı küçültür. Dosyanın aslı sunucuya gitmez.
-export interface ReadFile { name: string; kind: "text" | "image"; content: string; blob?: Blob }
+import { isTable } from "../../supabase/functions/_shared/tables.ts";
+export interface ReadFile { name: string; kind: "text" | "image"; content: string; blob?: Blob; note?: string }
 export const ACCEPT = "image/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.tsv,.json,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.java,.cs,.c,.cpp,.h,.go,.rs,.php,.rb,.sql,.sh,.yml,.yaml,.log,.srt";
-const MAX_TEXT = 200_000;
+const MAX_TEXT = 200_000, MAX_TABLE = 1_000_000; // tablolar Python ile hesaplandığı için daha uzun saklanır
 
 export async function shrink(source: Blob, max = 1600): Promise<Blob> {
   const img = await createImageBitmap(source, { imageOrientation: "from-image" }).catch(() => { throw new Error("Bu fotoğraf açılamadı. JPG veya PNG olarak deneyin."); });
@@ -59,7 +60,7 @@ async function slides(file: File) {
 async function sheets(file: File) {
   const { default: read } = await import("read-excel-file/browser");
   const all = await read(file);
-  return all.map(({ sheet, data }) => `[Sayfa: ${sheet}]\n${data.map((r) => r.map((c) => (c instanceof Date ? c.toLocaleDateString("tr-TR") : c ?? "")).join(" | ")).join("\n")}`).join("\n\n");
+  return all.map(({ sheet, data }) => `[Sayfa: ${sheet}]\n${data.map((r) => r.map((c) => (c instanceof Date ? c.toISOString().slice(0, 10) : String(c ?? "").replace(/\s+/g, " ").replaceAll("|", "/"))).join(" | ")).join("\n")}`).join("\n\n");
 }
 
 export async function readFile(file: File): Promise<ReadFile[]> {
@@ -77,5 +78,8 @@ export async function readFile(file: File): Promise<ReadFile[]> {
     if (content.slice(0, 4000).includes("\0")) throw new Error("Bu dosya türü okunamıyor. PDF, Word, Excel, PowerPoint, yazı veya fotoğraf ekleyin.");
   }
   if (!content.trim()) throw new Error("Dosyada okunacak yazı bulunamadı.");
-  return [{ name: file.name, kind: "text", content: content.replaceAll("\0", "").slice(0, MAX_TEXT) }];
+  content = content.replaceAll("\0", "");
+  if (!isTable(file.name) || content.length <= MAX_TABLE) return [{ name: file.name, kind: "text", content: content.slice(0, isTable(file.name) ? MAX_TABLE : MAX_TEXT) }];
+  content = content.slice(0, content.lastIndexOf("\n", MAX_TABLE));
+  return [{ name: file.name, kind: "text", content, note: `Tablo çok büyük, yalnızca ilk ${content.split("\n").length.toLocaleString("tr-TR")} satırı okundu. Toplamlar eksik çıkabilir.` }];
 }

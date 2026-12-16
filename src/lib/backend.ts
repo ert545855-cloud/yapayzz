@@ -27,6 +27,8 @@ export interface Meta {
 }
 export interface Plan {
   premium: boolean; until: string | null; price: string; link: string; admin: boolean;
+  /** Gerçek sesle şarkı: günlük hak, 0 ise kapalı */
+  songs?: number;
   limits: Record<"free" | "premium", { messages: number; images: number }>;
   used: { messages: number; images: number };
 }
@@ -43,10 +45,10 @@ export interface Memory { id: string; content: string }
 export interface Shared { title: string; created_at: string; messages: { role: "user" | "assistant"; content: string }[] }
 export interface Message { id: string; role: "user" | "assistant"; content: string; meta?: Meta; vote?: number }
 export interface OwnSkill { id: string; name: string; description: string; instructions: string }
-export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean; autoFixOff?: boolean }
+export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean; autoFixOff?: boolean; autoOff?: boolean }
 export interface Profile { name: string; email: string; settings: Settings }
 export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
-export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string; voice?: boolean }
+export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string; voice?: boolean; message_id?: string; edit?: string }
 export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void; onThink?(full: string): void }
 
 /** Ekranların ihtiyaç duyduğu her şey. Gerçek ve demo sürümü aynı arayüzü uygular. */
@@ -83,6 +85,10 @@ export interface Backend {
   projectFiles(id: string): Promise<FileRef[]>;
   addFile(file: ReadFile, projectId?: string): Promise<FileRef>;
   removeFile(file: FileRef): Promise<void>;
+  /** Dosyaların okunan metni (tabloları Python'a vermek için) */
+  fileTexts(ids: string[]): Promise<{ name: string; content: string }[]>;
+  /** Gerçek sesle söylenmiş şarkı; make false ise yalnızca daha önce yapılanı arar */
+  song(lyrics: string, style: string, make: boolean): Promise<string | null>;
   /** Özel klasördeki görselin bir saatlik adresi */
   fileUrl(path: string): Promise<string>;
   memories(): Promise<Memory[]>;
@@ -287,6 +293,20 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       const { error } = await db.from("files").delete().eq("id", file.id);
       check(error, "Dosya silinemedi. Yeniden deneyin.");
     },
+    async fileTexts(ids) {
+      const { data, error } = await db.from("files").select("name, content").in("id", ids.slice(0, 20)).eq("kind", "text");
+      check(error, "Tablo okunamadı. Yeniden deneyin.");
+      return data ?? [];
+    },
+    async song(lyrics, style, make) {
+      const key = await imageKey(`${style}|${lyrics}`, "kare"), file = `${key}-1.mp3`;
+      if (!make) {
+        const { data } = await bucket.list(`${user.id}/uretim`, { search: file, limit: 1 });
+        return data?.length ? signed(`${user.id}/uretim/${file}`) : null;
+      }
+      const { path } = await (await call("media", { action: "song", key: `${key}-1`, lyrics, style })).json();
+      return signed(path);
+    },
     fileUrl: signed,
     async memories() {
       const { data, error } = await db.from("memories").select("id, content").order("created_at", { ascending: false });
@@ -368,7 +388,7 @@ export function demoBackend(): Backend {
   let own: OwnSkill[] = [];
   let projects: Project[] = [];
   let memories: Memory[] = [];
-  let files: (FileRef & { project?: string; url?: string })[] = [];
+  let files: (FileRef & { content?: string; project?: string; url?: string })[] = [];
   const pictures = new Map<string, { url: string; version: number }>();
   let used = 0;
   const store = new Map<string, Message[]>();
@@ -426,11 +446,13 @@ export function demoBackend(): Backend {
     async removeProject(p) { projects = projects.filter((x) => x.id !== p); list = list.map((x) => (x.project_id === p ? { ...x, project_id: null } : x)); },
     projectFiles: async (p) => files.filter((f) => f.project === p),
     async addFile(f, project) {
-      const row = { id: id(), name: f.name, kind: f.kind, path: f.blob ? URL.createObjectURL(f.blob) : null, project };
+      const row = { id: id(), name: f.name, kind: f.kind, path: f.blob ? URL.createObjectURL(f.blob) : null, project, content: f.content };
       files.push(row);
       return row;
     },
     async removeFile(f) { files = files.filter((x) => x.id !== f.id); },
+    fileTexts: async (ids) => files.filter((f) => ids.includes(f.id)).map((f) => ({ name: f.name, content: f.content ?? "" })),
+    song: async () => null,
     fileUrl: async (path) => path,
     memories: async () => memories,
     async addMemory(content) { const m = { id: id(), content }; memories = [m, ...memories]; return m; },

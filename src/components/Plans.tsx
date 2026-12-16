@@ -22,7 +22,7 @@ export function Plans({ backend, plan, onChange }: { backend: Backend; plan: Pla
         <section className="best">
           <h2>Premium</h2>
           <p className="price">{plan.price || "Fiyat yakında"}</p>
-          {lines([`Günde ${premium.messages} mesaj`, `Günde ${premium.images} görsel`, "Consilia Epos'u her soruda seçebilme", "Ücretsiz plandaki her şey"])}
+          {lines([`Günde ${premium.messages} mesaj`, `Günde ${premium.images} görsel`, "Consilia Epos'u her soruda seçebilme", ...(plan.songs ? [`Günde ${plan.songs} şarkıyı gerçek sesle söyletme`] : []), "Ücretsiz plandaki her şey"])}
           {plan.premium ? <p className="plan-now">Şu anki planınız</p>
             : backend.demo ? <p className="plan-now">Premium için önce hesap açın.</p>
             : plan.link ? <><a className="button" href={plan.link} target="_blank" rel="noopener noreferrer">Premium'a geç</a><small>Ödeme sayfasına Consilia hesabınızın e-postasını yazın. Ödemeniz görülünce Premium elle açılır.</small></>

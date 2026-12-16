@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isTable, tablesOf, toCsv } from "../../supabase/functions/_shared/tables.ts";
 import { GROUPS, SKILLS } from "../../supabase/functions/_shared/skills.ts";
 import { inCode } from "../../supabase/functions/_shared/text.ts";
 import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type Model, type Plan, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
@@ -22,7 +23,7 @@ import { Skills } from "./Skills.tsx";
 import { Talk } from "./Talk.tsx";
 import { canTalk, wake } from "../lib/voice.ts";
 
-const STARTERS = ["gorsel", "video", "uygulama", "dusun", "arastirma", "sunum"];
+const STARTERS = ["gorsel", "video", "uygulama", "sarki", "dusun", "arastirma"];
 const MODES: [Mode, string, string, IconName][] = [
   ["hizli", "Hızlı", "Günlük sorular için", "bolt"],
   ["derin", "Derin", "Önce uzun uzun düşünür, düşüncesini de gösterir. Daha yavaş", "brain"],
@@ -65,6 +66,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
   const [active, setActive] = useState<string[]>([]); // seçili kaynaklar
+  const [shelf, setShelf] = useState<FileRef[]>([]); // açık sohbetin projesindeki dosyalar
   const talkable = canTalk(!backend.demo);
   const [talk, setTalk] = useState<"" | "auto" | "tap">(wantsTalk && talkable ? "tap" : "");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -137,6 +139,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const current = list?.find((c) => c.id === activeId);
   const project = projects.find((p) => p.id === (view === "project" || !activeId ? projectId : current?.project_id));
 
+  useEffect(() => { if (project) backend.projectFiles(project.id).then(setShelf, () => setShelf([])); else setShelf([]); }, [project?.id, messages.length === 0]); // eslint-disable-line
+
   function patchSettings(change: Saved, name?: string) {
     settings.current = { ...settings.current, ...change };
     setMe((m) => ({ ...m, ...(name !== undefined && { name }), settings: settings.current }));
@@ -197,7 +201,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       try {
         const parts = await readFile(file);
         const refs: FileRef[] = [];
-        for (const part of parts) refs.push(await backend.addFile(part));
+        for (const part of parts) { refs.push(await backend.addFile(part)); if (part.note) setError(`${file.name}: ${part.note}`); }
         const image = parts[0].blob ? URL.createObjectURL(parts[0].blob) : undefined;
         setUploads((u) => u.map((x) => (x.key === key ? { ...x, state: "ok", refs, image } : x)));
       } catch (e) {
@@ -211,9 +215,9 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setUploads((u) => u.filter((x) => x.key !== key));
   }
 
-  async function send(raw: string, how: "new" | "again" | "more" | "ask" = "new", round = 0, voice = false) {
+  async function send(raw: string, how: "new" | "again" | "more" | "ask" | "edit" = "new", round = 0, voice = false, target = "") {
     const again = how === "again" || how === "more";
-    const aside = how === "ask"; // düğmeden gelen soru: kullanıcının yazdığı taslağa dokunmaz
+    const aside = how === "ask" || how === "edit"; // düğmeden gelen soru: kullanıcının yazdığı taslağa dokunmaz
     const refs = again || aside ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
     const content = raw.trim() || (refs.length ? "Bu dosyayı incele ve önemli noktaları özetle." : "");
     if ((!content && !again) || live !== null || loading || (how === "new" && uploads.some((u) => u.state === "busy"))) return;
@@ -221,13 +225,15 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     const controller = new AbortController();
     abort.current = controller;
     const before = messages, sent = uploads;
+    const spot = how === "edit" ? before.findIndex((m) => m.id === target) : -1;
+    const kept = spot >= 0 ? before[spot].meta?.files : undefined; // düzenlenen mesajın dosyaları kalır
     const previous = how === "more" ? before.at(-1)!.content : "";
-    const question: Msg = { id: crypto.randomUUID(), role: "user", content, ...(refs.length && { meta: { files: refs } }) };
+    const question: Msg = { id: crypto.randomUUID(), role: "user", content, ...((refs.length || kept) && { meta: { files: kept ?? refs } }) };
     stick.current = true;
     setView("chat");
     setError("");
     if (how === "new") { setDraft(""); setUploads([]); }
-    setMessages(again ? before.slice(0, -1) : [...before, question]);
+    setMessages(again ? before.slice(0, -1) : [...(spot >= 0 ? before.slice(0, spot) : before), question]);
     setLive(previous);
     setLiveMeta(how === "more" ? before.at(-1)!.meta ?? {} : {});
     setThought("");
@@ -253,7 +259,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       if (!aside) setSkillId(null);
       const mine = () => ticket === request.current;
       meta = await backend.send(id, content, {
-        mode: voice ? "hizli" : mode, model: voice ? undefined : model || undefined, voice: voice || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
+        mode: voice ? "hizli" : mode, model: voice ? undefined : model || undefined, voice: voice || undefined, message_id: again ? undefined : question.id, edit: spot >= 0 ? target : undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
         regenerate: how === "again" || undefined, extend: how === "more" || undefined, partial: how === "more" ? previous : undefined,
       }, {
         onText: (full) => { answer = full; if (mine()) setLive(previous + full); },
@@ -292,6 +298,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   sendRef.current = send;
   const retry = useCallback(() => sendRef.current("", "again"), []);
   const askNow = useCallback((t: string) => { sendRef.current(t, "ask"); }, []);
+  const editMessage = useCallback((id: string, t: string) => { sendRef.current(t, "edit", 0, false, id); }, []);
   const speakOut = useCallback((t: string) => { sendRef.current(t, "ask", 0, true); }, []);
   const vote = useCallback((id: string, v: number, extra?: VoteExtra) => backend.vote(id, v, extra), [backend]);
   const more = useCallback(() => sendRef.current("", "more"), []);
@@ -316,9 +323,13 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     backend.shareToken(c.id).then((t) => setLink(t && linkOf(t)), () => setLink(null));
   }
 
+  // Sohbete veya projesine eklenen tablolar (Python kodu bunları dosya olarak okur)
+  const tableKey = [...messages.flatMap((m) => m.meta?.files ?? []), ...shelf].filter((f) => f.kind === "text" && isTable(f.name)).map((f) => f.id).filter((x, i, a) => a.indexOf(x) === i).join(",");
   const tools = useMemo<BlockTools>(() => ({
     live: false, addSkill: saveSkill, ask: askNow, images: { saved: backend.savedImage, make: backend.makeImage },
-  }), [backend]); // eslint-disable-line
+    tables: tableKey ? async () => (await backend.fileTexts(tableKey.split(","))).flatMap((f) => tablesOf(f.name, f.content).map((t) => ({ file: t.file, csv: toCsv(t.rows) }))) : undefined,
+    sing: plan?.songs && plan.premium ? backend.song : undefined,
+  }), [backend, tableKey, plan?.songs, plan?.premium]); // eslint-disable-line
   // Kendi düzeltmesi de hata verirse durur, sonsuza kadar denemez
   const asked = messages.findLast((m) => m.role === "user")?.content ?? "";
   const autoFix = !backend.demo && me.settings.autoFixOff !== true && !asked.includes("çalışırken şu hatayı verdi");
@@ -442,7 +453,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
                 {messages.map((m, i) => (
                   <BlockContext.Provider key={m.id} value={m.id === freshId ? freshTools : tools}>
                     <Message role={m.role} content={m.content} meta={m.meta} onAgain={i === last && m.role === "assistant" && live === null ? retry : undefined}
-                      onMore={i === last && live === null ? more : undefined} onMemory={showMemory} id={m.meta?.id ?? m.id} vote={m.vote} onVote={backend.demo ? undefined : vote} onAsk={i === last && live === null ? askNow : undefined} />
+                      onMore={i === last && live === null ? more : undefined} onMemory={showMemory} id={m.meta?.id ?? m.id} vote={m.vote} onVote={backend.demo ? undefined : vote} onEdit={live === null && !loading ? editMessage : undefined} onAsk={i === last && live === null ? askNow : undefined} />
                   </BlockContext.Provider>
                 ))}
                 {live && <BlockContext.Provider value={liveTools}><Message role="assistant" content={live} meta={liveMeta} live /></BlockContext.Provider>}
