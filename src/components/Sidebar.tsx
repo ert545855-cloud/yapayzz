@@ -3,7 +3,7 @@ import type { Conversation, Project } from "../lib/backend.ts";
 import { Icon } from "./Icon.tsx";
 import { Logo } from "./Mark.tsx";
 
-export type View = "chat" | "skills" | "apps" | "project";
+export type View = "chat" | "skills" | "apps" | "project" | "plans";
 interface Props {
   open: boolean;
   view: View;
@@ -11,6 +11,7 @@ interface Props {
   activeId: string | null;
   name: string;
   email: string;
+  premium: boolean | null; // null: henüz bilinmiyor
   onClose: () => void;
   onNew: () => void;
   onView: (v: View) => void;
@@ -117,9 +118,10 @@ export function Sidebar(p: Props) {
             </section>
           ))}
         </div>
+        {p.premium === false && <button type="button" className="upgrade" aria-current={p.view === "plans" ? "page" : undefined} onClick={() => p.onView("plans")}><Icon name="spark" />Premium'a geç</button>}
         <button type="button" className="account" onClick={p.onSettings}>
           <span className="avatar" aria-hidden="true">{(p.name || p.email || "?").trim().charAt(0).toLocaleUpperCase("tr")}</span>
-          <span className="account-text"><strong>{p.name || "Hesabım"}</strong><small>{p.email}</small></span>
+          <span className="account-text"><strong>{p.name || "Hesabım"}{p.premium && <em>Premium</em>}</strong><small>{p.email}</small></span>
           <Icon name="settings" />
           <span className="sr-only">Ayarları aç</span>
         </button>

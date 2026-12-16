@@ -33,11 +33,15 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 | `MODEL_KOD`, `MODEL_KOD_DERIN` | Kod ve uygulama modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
 | `MODEL_FOTO` | Fotoğraf okuyan modeller | Gemma 4, Nemotron VL (ücretsiz) |
 | `MODEL_KURUL` | Danışma kurulunun üyeleri | Gemma 4, Nemotron 3 Ultra, GLM 5.3 |
-| `EK_MODELLER` | Menüde seçilebilecek ek modeller: `GPT=openai/...,Claude=anthropic/...`. Bakiye harcar | Yok |
+| `EK_MODELLER` | Premium üyelerin seçebileceği ek modeller: `Consilia Ultra=openai/...`. Bakiye harcar | Yok |
 | `TAVILY_API_KEY` | İnternet aramasını açar. [tavily.com](https://tavily.com) ayda 1.000 ücretsiz arama verir | Arama kapalı |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Görselleri Cloudflare Workers AI çizer, sıra beklenmez | Pollinations: kişi başı 45 saniyede bir görsel |
 | `IMAGE_LIMIT` | Kişi başı günlük görsel | 20 |
-| `DAILY_LIMIT` | Kişi başı günlük mesaj | 15 |
+| `DAILY_LIMIT` | Ücretsiz planda günlük mesaj | 15 |
+| `PREMIUM_LIMIT`, `PREMIUM_IMAGE_LIMIT` | Premium planda günlük mesaj ve görsel | 100, 60 |
+| `YONETICI` | Premium verip kaldırabilen e-postalar, virgülle | Kimse |
+| `PREMIUM_FIYAT` | Planlar sayfasında yazan fiyat, örneğin `199 TL / ay` | "Fiyat yakında" |
+| `ODEME_LINKI` | "Premium'a geç" düğmesinin açtığı `https://` ödeme sayfası | Satış kapalı |
 | `SYSTEM_PROMPT` | Asistanın karakteri | Consilia metni (`index.ts`) |
 
 Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/index.ts` dosyasındaki `askModel` bölümünü değiştirin.
@@ -45,6 +49,13 @@ Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/inde
 > Ücretsiz modellerde OpenRouter hesabının tamamı için günde 50 istek sınırı vardır ve bazı sağlayıcılar yazılanları eğitimde kullanabilir. Gerçek kullanıcılar için bakiye yükleyip ücretli model seçin.
 
 > Anahtarı bu depoya, `.env` dosyasına veya uygulama koduna yazmayın. Depo herkese açık.
+
+## Abonelikler ve model adları
+
+- Kullanıcı modelleri **Consilia Mini, Vizyon, Pro ve Max** adlarıyla görür. Arkadaki modeller `supabase/functions/chat/index.ts` içindeki `CHOICES` listesindedir.
+- Ayarlar > Hesap bölümünde modellerin başka şirketlerin modelleri üzerinde çalıştığı yazar. Bu satırı kaldırmayın: kullanıcı verisinin kime gittiği bilinmelidir.
+- `YONETICI` ayarındaki hesap **Planlar** sayfasında üye e-postasıyla Premium verir veya kaldırır. Süre bitince hesap kendiliğinden ücretsiz plana döner.
+- Ödeme sonrası Premium elle açılır. Ödeme kuruluşundan otomatik bildirim almak için ayrı bir bağlantı yazılmalıdır.
 
 ## Gmail, Takvim ve Drive'ı açma
 

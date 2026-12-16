@@ -21,6 +21,13 @@ export interface Meta {
   /** Yanıt uzunluk sınırında kesildi. */
   cut?: boolean;
 }
+export interface Plan {
+  premium: boolean; until: string | null; price: string; link: string; admin: boolean;
+  limits: Record<"free" | "premium", { messages: number; images: number }>;
+  used: { messages: number; images: number };
+}
+export interface Model { id: string; name: string; about: string; premium: boolean }
+export interface Member { email: string; until: string | null }
 export interface Project { id: string; name: string; instructions: string }
 export interface Memory { id: string; content: string }
 export interface Shared { title: string; created_at: string; messages: { role: "user" | "assistant"; content: string }[] }
@@ -37,7 +44,9 @@ export interface Backend {
   demo: boolean;
   profile(): Promise<Profile>;
   saveProfile(change: { name?: string; settings?: Settings }): Promise<void>;
-  usedToday(): Promise<number>;
+  plan(): Promise<Plan>;
+  /** Yalnızca site yöneticisi: list, grant, revoke */
+  members(action: string, data?: { email: string; months?: number | null }): Promise<{ members?: Member[] }>;
   conversations(): Promise<Conversation[]>;
   messages(conversationId: string): Promise<Message[]>;
   create(title: string, projectId: string | null): Promise<Conversation>;
@@ -51,7 +60,7 @@ export interface Backend {
   connections(): Promise<Connections>;
   /** action: google_start, google_finish, token_connect, disconnect */
   connect(action: string, data?: Record<string, string>): Promise<{ url?: string }>;
-  models(): Promise<{ id: string; name: string }[]>;
+  models(): Promise<Model[]>;
   projects(): Promise<Project[]>;
   saveProject(project: Omit<Project, "id"> & { id?: string }): Promise<Project>;
   removeProject(id: string): Promise<void>;
@@ -155,10 +164,8 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       const { error } = await db.from("profiles").update(change).eq("id", user.id);
       check(error, "Ayarlar kaydedilemedi. Yeniden deneyin.");
     },
-    async usedToday() {
-      const { data } = await db.from("usage_daily").select("count").eq("user_id", user.id).eq("day", new Date().toISOString().slice(0, 10)).maybeSingle();
-      return data?.count ?? 0;
-    },
+    plan: async () => (await call("plan", { action: "status" })).json(),
+    members: async (action, data = undefined) => (await call("plan", { action, ...data })).json(),
     async conversations() {
       const { data, error } = await db.from("conversations").select("id, title, updated_at, project_id")
         .order("updated_at", { ascending: false }).limit(200);
@@ -357,7 +364,8 @@ export function demoBackend(): Backend {
     demo: true,
     profile: async () => me,
     saveProfile: async ({ name, settings }) => { me = { ...me, ...(name !== undefined && { name }), ...(settings && { settings }) }; },
-    usedToday: async () => used,
+    plan: async () => ({ premium: false, until: null, price: "", link: "", admin: false, limits: { free: { messages: 15, images: 20 }, premium: { messages: 100, images: 60 } }, used: { messages: used, images: 0 } }),
+    members: async () => ({}),
     conversations: async () => [...list].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     messages: async (c) => [...(store.get(c) ?? [])],
     async move(c, project_id) { list = list.map((x) => (x.id === c ? { ...x, project_id } : x)); },

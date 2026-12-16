@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GROUPS, SKILLS } from "../../supabase/functions/_shared/skills.ts";
 import { inCode } from "../../supabase/functions/_shared/text.ts";
-import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
+import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type Model, type Plan, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
 import { save } from "../lib/blocks.ts";
 import { readFile } from "../lib/files.ts";
 import { cleanLook, type Look } from "../lib/look.ts";
@@ -16,6 +16,7 @@ import { Message, Think } from "./Message.tsx";
 import { ProjectForm, ProjectPage } from "./Projects.tsx";
 import { Settings } from "./Settings.tsx";
 import { Sidebar, useNarrow, type View } from "./Sidebar.tsx";
+import { Plans } from "./Plans.tsx";
 import { Skills } from "./Skills.tsx";
 
 const STARTERS = ["gorsel", "video", "uygulama", "dusun", "arastirma", "sunum"];
@@ -47,7 +48,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [mode, setMode] = useState<Mode>("hizli");
   const [model, setModel] = useState("");
-  const [models, setModels] = useState<{ id: string; name: string }[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
   const [modes, setModes] = useState(false);
   const [error, setError] = useState("");
   const [side, setSide] = useState(() => !matchMedia("(max-width: 860px)").matches);
@@ -59,7 +60,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
   const [active, setActive] = useState<string[]>([]); // seçili kaynaklar
-  const [used, setUsed] = useState<number | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
   const [field, setField] = useState("");
   const [link, setLink] = useState<string | null | undefined>(undefined); // paylaşım adresi
   const [freshId, setFreshId] = useState(""); // az önce gelen yanıt
@@ -75,8 +76,11 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   }, [backend]);
   const loadApps = useCallback(async () => { try { setApps(await backend.connections()); } catch (e) { console.error(e); } }, [backend]);
 
+  const loadPlan = useCallback(() => { backend.plan().then(setPlan).catch(console.error); }, [backend]);
+
   useEffect(() => {
     refresh();
+    loadPlan();
     backend.profile().then((p) => {
       setMe(p);
       settings.current = p.settings;
@@ -154,7 +158,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setLoading(false);
     setSkillId(null);
   }
-  function go(v: View) { setView(v); setNotice(null); if (narrow) setSide(false); }
+  function go(v: View) { if (v === "plans") loadPlan(); setView(v); setNotice(null); if (narrow) setSide(false); }
   function trySkill(id: string, example = "") {
     startNew();
     setSkillId(id);
@@ -334,19 +338,19 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   return (
     <FileContext.Provider value={backend.fileUrl}>
       <div className={`app ${side ? "with-side" : ""}`}>
-        <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email} projects={projects} projectId={projectId}
+        <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email} premium={plan ? plan.premium : null} projects={projects} projectId={projectId}
           onClose={() => setSide(false)} onNew={() => startNew()} onView={go} onSelect={open}
           onProject={(id) => { leave(); setActiveId(null); setMessages([]); setProjectId(id); setView("project"); }} onNewProject={() => setPanel({ kind: "project", target: null })}
           onMove={(c) => setPanel({ kind: "move", target: c })}
           onRename={(c) => { setField(c.title); setPanel({ kind: "rename", target: c }); }}
           onDelete={(c) => setPanel({ kind: "delete", target: c })}
-          onSettings={() => { backend.usedToday().then(setUsed).catch(() => {}); if (narrow) setSide(false); setPanel({ kind: "settings" }); }} />
+          onSettings={() => { loadPlan(); if (narrow) setSide(false); setPanel({ kind: "settings" }); }} />
 
         <main className={`chat ${view === "chat" && empty ? "is-empty" : ""}`}>
           <header className="chat-top">
             {!side && <button type="button" className="icon-button" onClick={() => setSide(true)} aria-label="Menüyü aç"><Icon name={narrow ? "menu" : "panel"} size={22} /></button>}
             <div className="mode">
-              <button type="button" aria-expanded={modes} onClick={() => setModes(!modes)}>{!narrow && "Consilia "}<span>{MODES.find(([id]) => id === mode)![1]}{chosen && mode !== "kurul" ? `, ${chosen.name}` : ""}</span><Icon name="chevron" size={18} /></button>
+              <button type="button" aria-expanded={modes} onClick={() => setModes(!modes)}>{!narrow && "Consilia "}<span>{MODES.find(([id]) => id === mode)![1]}{chosen && mode !== "kurul" ? `, ${chosen.name.replace("Consilia ", "")}` : ""}</span><Icon name="chevron" size={18} /></button>
               {modes && (
                 <div className="pop">
                   <div role="radiogroup" aria-label="Yanıt türü">
@@ -359,9 +363,9 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
                   {models.length > 0 && mode !== "kurul" && (
                     <div role="radiogroup" aria-label="Model">
                       <h3>Model</h3>
-                      {[{ id: "", name: "Otomatik" }, ...models].map((m) => (
-                        <button key={m.id} type="button" className="option small" role="radio" aria-checked={model === m.id} onClick={() => { setModel(m.id); setModes(false); }}>
-                          <span><strong>{m.name}</strong></span>{model === m.id && <Icon name="check" />}
+                      {[{ id: "", name: "Otomatik", about: "Soruya uygun olanı seçer", premium: false }, ...models].map((m) => (
+                        <button key={m.id} type="button" className="option" role="radio" aria-checked={model === m.id} onClick={() => { setModes(false); if (m.premium && !plan?.premium) go("plans"); else setModel(m.id); }}>
+                          <span><strong>{m.name}</strong><small>{m.about}</small></span>{model === m.id ? <Icon name="check" /> : m.premium && !plan?.premium && <em className="tag">Premium</em>}
                         </button>
                       ))}
                     </div>
@@ -394,6 +398,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
               }} />
             </div>
           )}
+          {view === "plans" && <div className="scroller"><Plans backend={backend} plan={plan} onChange={loadPlan} /></div>}
           {view === "project" && project && (
             <div className="scroller">
               <ProjectPage backend={backend} project={project} chats={(list ?? []).filter((c) => c.project_id === project.id)}
@@ -440,7 +445,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
         </main>
 
         {panel?.kind === "settings" && (
-          <Settings backend={backend} tab={panel.tab} demo={backend.demo} me={me} look={look} used={used} chats={list?.length ?? 0} onLook={changeLook}
+          <Settings backend={backend} tab={panel.tab} demo={backend.demo} me={me} look={look} plan={plan} onPlans={() => { setPanel(null); go("plans"); }} chats={list?.length ?? 0} onLook={changeLook}
             onSave={(name, about, style) => patchSettings({ about, style }, name)} onMemoryOff={(memoryOff) => patchSettings({ memoryOff })} onExport={exportChats}
             onClear={() => setPanel({ kind: "clear" })} onSignOut={onSignOut} onClose={() => setPanel(null)} />
         )}

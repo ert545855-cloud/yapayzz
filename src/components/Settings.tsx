@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Backend, Memory, Profile } from "../lib/backend.ts";
+import type { Backend, Memory, Plan, Profile } from "../lib/backend.ts";
 import { ACCENTS, currentTheme, DEFAULT_LOOK, THEMES, type Look } from "../lib/look.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Mark } from "./Mark.tsx";
+import { dateOf } from "./Plans.tsx";
 import { canInstall, install, installed, isApple } from "../lib/install.ts";
 
 const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["memory", "Hafıza", "brain"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
@@ -15,7 +16,8 @@ interface Props {
   demo: boolean;
   me: Profile;
   look: Look;
-  used: number | null;
+  plan: Plan | null;
+  onPlans: () => void;
   chats: number;
   onLook: (l: Look) => void;
   onSave: (name: string, about: string, style: string) => Promise<void>;
@@ -32,6 +34,7 @@ export function Settings(p: Props) {
   const [style, setStyle] = useState(p.me.settings.style ?? "");
   const [state, setState] = useState("");
   const { look } = p;
+  const limits = p.plan?.limits[p.plan.premium ? "premium" : "free"];
   const theme = currentTheme(look);
   const set = (change: Partial<Look>) => p.onLook({ ...look, ...change });
   const work = async (fn: () => Promise<void>, done: string) => {
@@ -86,7 +89,8 @@ export function Settings(p: Props) {
           {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} onOff={p.onMemoryOff} />}
 
           {tab === "data" && <div className="lines">
-            <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.used ?? "…"}</b></div>
+            <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.plan ? `${p.plan.used.messages} / ${limits!.messages}` : "…"}</b></div>
+            <div><span><strong>Bugünkü görseller</strong></span><b>{p.plan ? `${p.plan.used.images} / ${limits!.images}` : "…"}</b></div>
             <div><span><strong>Sohbetleri indir</strong><small>{p.chats} sohbet, tek dosyada.</small></span><button type="button" className="act" disabled={!p.chats || state === "…"} onClick={() => work(p.onExport, "İndirildi")}><Icon name="download" size={18} />İndir</button></div>
             <div><span><strong>Tüm sohbetleri sil</strong><small>Geri alınamaz.</small></span><button type="button" className="act danger" disabled={!p.chats} onClick={p.onClear}><Icon name="trash" size={18} />Sil</button></div>
           </div>}
@@ -94,6 +98,8 @@ export function Settings(p: Props) {
           {tab === "account" && <div className="lines">
             {!installed && (canInstall() || isApple) && <div><span><strong>Uygulama olarak yükle</strong><small>{canInstall() ? "Ana ekranda kendi simgesiyle açılır." : "Safari'de Paylaş düğmesine, sonra Ana Ekrana Ekle'ye dokunun."}</small></span>{canInstall() && <button type="button" className="act main" onClick={() => install()}><Icon name="phone" size={18} />Yükle</button>}</div>}
             <div><span><strong>{p.demo ? "Demo modu" : "E-posta"}</strong><small>{p.me.email}</small></span></div>
+            <div><span><strong>Plan</strong><small>{!p.plan ? "…" : !p.plan.premium ? "Ücretsiz" : p.plan.until ? `Premium, ${dateOf(p.plan.until)} gününe kadar` : "Premium, süresiz"}</small></span><button type="button" className="act" onClick={p.onPlans}>Planları gör</button></div>
+            <div><span><strong>Modeller hakkında</strong><small>Consilia modelleri, başka şirketlerin yapay zeka modelleri üzerinde çalışır. Yazdıklarınız yanıt için onlara iletilir.</small></span></div>
             <div><span><strong>{p.demo ? "Demodan çık" : "Bu cihazdan çık"}</strong><small>{p.demo ? "Demo verileri silinir." : "Sohbetleriniz hesabınızda kalır."}</small></span><button type="button" className="act" onClick={p.onSignOut}><Icon name="logout" size={18} />Çıkış yap</button></div>
           </div>}
           {state && state !== "…" && <p className="notice" role="status">{state}</p>}
