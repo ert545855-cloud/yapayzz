@@ -3,8 +3,11 @@
 Karar vermeden önce danışılan yapay zeka asistanı. Yapay zeka OpenRouter üzerinden ücretsiz modellerle çalışır. Demo modunda örnek yanıt döner.
 
 - **Temalar:** 8 hazır tema, kendi vurgu rengi, yazı boyutu ve yazı tipi. Hesaba kaydedilir.
-- **Beceriler:** 15 hazır beceri ve kullanıcının kendi becerileri. Belge Word, sunum PowerPoint, tablo Excel'de açılan CSV olarak iner; grafik sohbetin içinde çizilir.
-- **Entegrasyonlar:** Gmail, Google Takvim, Notion, Vikipedi, Merkez Bankası kurları. Hepsi yalnızca okur.
+- **Beceriler:** 18 hazır beceri ve kullanıcının kendi becerileri. Görsel, müzikli kısa video, çalışan web uygulaması, Word belgesi, PowerPoint sunumu, tablo ve grafik üretir.
+- **Dosyalar:** PDF, Word, Excel, PowerPoint, yazı ve fotoğraf. Metin tarayıcıda okunur, dosyanın aslı yüklenmez; fotoğraflar küçültülüp kullanıcının özel klasörüne konur.
+- **Danışma kurulu:** Üç model birbirinden habersiz yanıt verir, sonuç tek karara dönüşür. 4 mesaj hakkı kullanır.
+- **Projeler, hafıza, sohbet paylaşma, sesli yazma ve okuma, ana ekrana yükleme.**
+- **Eklentiler:** Gmail, Takvim, Drive, Notion, GitHub, Todoist, Airtable, Linear, haberler, hava durumu, döviz, kripto, Vikipedi, arXiv, Stack Overflow. Hepsi yalnızca okur.
 
 ## Bilgisayarda çalıştırma
 
@@ -25,8 +28,15 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 
 | Ad | Ne yapar | Boşsa |
 | --- | --- | --- |
-| `MODEL_HIZLI` | "Hızlı" modelleri, virgülle en fazla 3 | Muse Ember (ücretsiz) |
-| `MODEL_DERIN` | "Derin" modelleri, virgülle en fazla 3 | Nemotron 3 Ultra (ücretsiz) |
+| `MODEL_HIZLI` | "Hızlı" modelleri, virgülle en fazla 3 | Gemma 4, GLM 5.3, Nemotron VL (ücretsiz) |
+| `MODEL_DERIN` | "Derin" modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
+| `MODEL_KOD` | Kod ve uygulama modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
+| `MODEL_FOTO` | Fotoğraf okuyan modeller | Gemma 4, Nemotron VL (ücretsiz) |
+| `MODEL_KURUL` | Danışma kurulunun üyeleri | Gemma 4, Nemotron 3 Ultra, GLM 5.3 |
+| `EK_MODELLER` | Menüde seçilebilecek ek modeller: `GPT=openai/...,Claude=anthropic/...`. Bakiye harcar | Yok |
+| `TAVILY_API_KEY` | İnternet aramasını açar. [tavily.com](https://tavily.com) ayda 1.000 ücretsiz arama verir | Arama kapalı |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Görselleri Cloudflare Workers AI çizer, sıra beklenmez | Pollinations: kişi başı 45 saniyede bir görsel |
+| `IMAGE_LIMIT` | Kişi başı günlük görsel | 20 |
 | `DAILY_LIMIT` | Kişi başı günlük mesaj | 15 |
 | `SYSTEM_PROMPT` | Asistanın karakteri | Consilia metni (`index.ts`) |
 
@@ -36,13 +46,13 @@ Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/inde
 
 > Anahtarı bu depoya, `.env` dosyasına veya uygulama koduna yazmayın. Depo herkese açık.
 
-## Gmail ve Google Takvim'i açma
+## Gmail, Takvim ve Drive'ı açma
 
 Bir kez yapılır, sonra her kullanıcı kendi hesabını uygulamadan bağlar.
 
-1. [Google Cloud Console](https://console.cloud.google.com)'da bir proje açın, **Gmail API** ve **Google Calendar API**'yi etkinleştirin.
+1. [Google Cloud Console](https://console.cloud.google.com)'da bir proje açın, **Gmail API**, **Google Calendar API** ve **Google Drive API**'yi etkinleştirin.
 2. **Google Auth Platform** bölümünde uygulama adını girin, kitleyi **External** seçin. **Test users** listesine kendi Gmail adresinizi ekleyin.
-3. **Data Access** bölümüne `gmail.readonly` ve `calendar.readonly` izinlerini ekleyin.
+3. **Data Access** bölümüne `gmail.readonly`, `calendar.readonly` ve `drive.readonly` izinlerini ekleyin.
 4. **Clients** bölümünde **Web application** türünde istemci oluşturun. Authorized redirect URI tam olarak şu olmalı: `https://consilia.onrender.com/`
 5. Verilen iki değeri Supabase'de **Edge Functions > Secrets** bölümüne `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` adlarıyla ekleyin.
 
@@ -50,9 +60,9 @@ Uygulama Google'da test aşamasındayken yalnızca listeye eklenen hesaplar bağ
 
 Site adresi değişirse `APP_URL` ayarını ve 4. adımdaki adresi güncelleyin.
 
-## Notion
+## Notion, GitHub, Todoist, Airtable, Linear
 
-Kurulum gerekmez. Her kullanıcı **Entegrasyonlar > Notion** ekranındaki adımlarla kendi anahtarını girer. Anahtarlar veritabanında şifreli durur. Supabase gizli anahtarı yenilenirse bağlantıların yeniden kurulması gerekir; bunu istemiyorsanız baştan `TOKEN_KEY` adıyla uzun, rastgele bir değer ekleyin.
+Kurulum gerekmez. Her kullanıcı **Eklentiler** ekranındaki adımlarla kendi anahtarını girer. Anahtarlar veritabanında şifreli durur. Supabase gizli anahtarı yenilenirse bağlantıların yeniden kurulması gerekir; bunu istemiyorsanız baştan `TOKEN_KEY` adıyla uzun, rastgele bir değer ekleyin.
 
 ## Yayına almadan önce
 
@@ -74,6 +84,10 @@ Supabase'de **Authentication** bölümünde:
 | `supabase/migrations` | Veritabanı tabloları ve erişim kuralları |
 | `supabase/functions/_shared/skills.ts` | Hazır beceriler. Değişince `chat` fonksiyonu da yeniden yayınlanmalı |
 | `supabase/functions/chat` | Yapay zekaya giden sunucu fonksiyonu ve kaynaklar |
-| `supabase/functions/connections` | Gmail, Takvim ve Notion bağlantıları |
+| `supabase/functions/connections` | Eklenti bağlantıları |
+| `supabase/functions/media` | Görsel üretimi |
+| `src/lib/film.ts` | Video ve müzik motoru |
+
+Sunucu fonksiyonları Supabase'e bu depodaki belirli bir sürümden yayınlanır: `import "https://raw.githubusercontent.com/ert545855-cloud/yapayzz/<sürüm>/supabase/functions/chat/index.ts"`.
 
 `src/config.ts` içindeki Supabase anahtarı herkese açık türdendir. Verileri veritabanındaki erişim kuralları korur.

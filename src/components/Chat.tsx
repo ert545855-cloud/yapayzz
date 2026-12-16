@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SKILLS } from "../../supabase/functions/_shared/skills.ts";
-import { takeGoogleReturn, type Backend, type Connections, type Conversation, type Message as Msg, type Meta, type Mode, type OwnSkill, type Profile, type Settings as Saved } from "../lib/backend.ts";
+import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
 import { save } from "../lib/blocks.ts";
+import { readFile } from "../lib/files.ts";
 import { cleanLook, type Look } from "../lib/look.ts";
 import { Apps, buildSources } from "./Apps.tsx";
-import { BlockContext } from "./Blocks.tsx";
-import { Composer, type Pick } from "./Composer.tsx";
+import { BlockContext, CopyButton, type BlockTools } from "./Blocks.tsx";
+import { Composer, type Attached, type Pick } from "./Composer.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { FileContext } from "./FileContext.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Mark } from "./Mark.tsx";
 import { Message } from "./Message.tsx";
+import { ProjectForm, ProjectPage } from "./Projects.tsx";
 import { Settings } from "./Settings.tsx";
 import { Sidebar, useNarrow, type View } from "./Sidebar.tsx";
 import { Skills } from "./Skills.tsx";
 
-const STARTERS = ["sunum", "tablo", "grafik", "eposta", "karar", "belge"];
-const MODES: [Mode, string, string, IconName][] = [["hizli", "Hızlı", "Günlük sorular için, saniyeler içinde", "bolt"], ["derin", "Derin", "Karşılaştırma ve planlar için, daha ayrıntılı", "layers"]];
-type Panel = { kind: "settings" } | { kind: "clear" } | { kind: "rename" | "delete"; target: Conversation } | null;
+const STARTERS = ["gorsel", "video", "uygulama", "sunum", "tablo", "belge"];
+const MODES: [Mode, string, string, IconName][] = [
+  ["hizli", "Hızlı", "Günlük sorular için", "bolt"],
+  ["derin", "Derin", "Karşılaştırma ve planlar için, daha ayrıntılı", "layers"],
+  ["kurul", "Danışma kurulu", "Üç model ayrı ayrı düşünür, tek karar çıkar. 4 mesaj hakkı kullanır", "council"],
+];
+type Panel = { kind: "settings"; tab?: string } | { kind: "clear" } | { kind: "project"; target: Project | null } | { kind: "rename" | "delete" | "move" | "share"; target: Conversation } | null;
+interface Upload extends Attached { refs?: FileRef[] }
 const say = (e: unknown) => (e instanceof Error ? e.message : "Bir sorun oluştu. Yeniden deneyin.");
 
 interface Props { backend: Backend; look: Look; onLook: (l: Look) => void; onSignOut: () => void }
@@ -25,12 +33,19 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const narrow = useNarrow();
   const [view, setView] = useState<View>("chat");
   const [list, setList] = useState<Conversation[] | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState<string | null>(null); // açık proje sayfası veya yeni sohbetin projesi
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [loading, setLoading] = useState(false);
   const [live, setLive] = useState<string | null>(null); // null: yanıt beklenmiyor
+  const [step, setStep] = useState("");
+  const [liveMeta, setLiveMeta] = useState<Meta>({});
   const [draft, setDraft] = useState("");
+  const [uploads, setUploads] = useState<Upload[]>([]);
   const [mode, setMode] = useState<Mode>("hizli");
+  const [model, setModel] = useState("");
+  const [models, setModels] = useState<{ id: string; name: string }[]>([]);
   const [modes, setModes] = useState(false);
   const [error, setError] = useState("");
   const [side, setSide] = useState(() => !matchMedia("(max-width: 860px)").matches);
@@ -44,6 +59,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [active, setActive] = useState<string[]>([]); // seçili kaynaklar
   const [used, setUsed] = useState<number | null>(null);
   const [field, setField] = useState("");
+  const [link, setLink] = useState<string | null | undefined>(undefined); // paylaşım adresi
+  const [freshId, setFreshId] = useState(""); // az önce gelen yanıt
   const abort = useRef<AbortController | null>(null);
   const request = useRef(0); // sohbet değişince eski yanıtları yok saymak için
   const scroller = useRef<HTMLDivElement>(null);
@@ -64,11 +81,13 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       if (p.settings.look) onLook(cleanLook(p.settings.look));
     }).catch((e) => setError(say(e)));
     backend.skills().then(setOwn).catch(console.error);
+    backend.projects().then(setProjects).catch(console.error);
+    backend.models().then(setModels).catch(console.error);
     const back = backend.demo ? null : takeGoogleReturn();
     if (back) {
       setView("apps");
       (back.denied ? Promise.reject(new Error("Google bağlantısı iptal edildi.")) : backend.connect("google_finish", { state: back.state, code: back.code }))
-        .then(() => setNotice({ ok: true, text: "Gmail ve Google Takvim bağlandı." }), (e) => setNotice({ ok: false, text: say(e) }))
+        .then(() => setNotice({ ok: true, text: "Gmail, Takvim ve Drive bağlandı." }), (e) => setNotice({ ok: false, text: say(e) }))
         .finally(loadApps);
     } else loadApps();
     return () => { request.current++; abort.current?.abort(); };
@@ -77,7 +96,14 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages, live]);
+  }, [messages, live, step]);
+  useEffect(() => { // kart açılınca (görsel, önizleme) sonda kal
+    const el = scroller.current;
+    if (!el?.firstElementChild) return;
+    const ro = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [activeId, view, messages.length === 0]); // eslint-disable-line
   useEffect(() => {
     if (!modes) return;
     const close = (e: Event) => { if (!(e.target as Element).closest?.(".mode")) setModes(false); };
@@ -94,6 +120,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const skill = picks.find((s) => s.id === skillId) ?? null;
   const sources = useMemo(() => buildSources(apps), [apps]);
   const off = me.settings.skillsOff ?? [];
+  const current = list?.find((c) => c.id === activeId);
+  const project = projects.find((p) => p.id === (view === "project" || !activeId ? projectId : current?.project_id));
 
   function patchSettings(change: Saved, name?: string) {
     settings.current = { ...settings.current, ...change };
@@ -116,9 +144,10 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     if (narrow) setSide(false);
     stick.current = true;
   }
-  function startNew() {
+  function startNew(inProject: string | null = null) {
     leave();
     setActiveId(null);
+    setProjectId(inProject);
     setMessages([]);
     setLoading(false);
     setSkillId(null);
@@ -146,20 +175,49 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     }
   }
 
-  async function send(raw: string, again = false) {
-    const content = raw.trim();
-    if ((!content && !again) || live !== null || loading) return;
+  async function attach(files: File[]) {
+    setError("");
+    for (const file of files.slice(0, 6 - uploads.length)) {
+      const key = crypto.randomUUID();
+      setUploads((u) => [...u, { key, name: file.name || "fotoğraf", state: "busy" }]);
+      try {
+        const parts = await readFile(file);
+        const refs: FileRef[] = [];
+        for (const part of parts) refs.push(await backend.addFile(part));
+        const image = parts[0].blob ? URL.createObjectURL(parts[0].blob) : undefined;
+        setUploads((u) => u.map((x) => (x.key === key ? { ...x, state: "ok", refs, image } : x)));
+      } catch (e) {
+        setUploads((u) => u.filter((x) => x.key !== key));
+        setError(`${file.name}: ${say(e)}`);
+      }
+    }
+  }
+  function detach(key: string) {
+    uploads.find((u) => u.key === key)?.refs?.forEach((f) => backend.removeFile(f).catch(console.error));
+    setUploads((u) => u.filter((x) => x.key !== key));
+  }
+
+  async function send(raw: string, how: "new" | "again" | "more" = "new") {
+    const again = how !== "new";
+    const refs = again ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
+    const content = raw.trim() || (refs.length ? "Bu dosyayı incele ve önemli noktaları özetle." : "");
+    if ((!content && !again) || live !== null || loading || (!again && uploads.some((u) => u.state === "busy"))) return;
     const ticket = ++request.current;
     const controller = new AbortController();
     abort.current = controller;
-    const before = messages;
-    const question: Msg = { id: crypto.randomUUID(), role: "user", content };
+    const before = messages, sent = uploads;
+    const previous = how === "more" ? before.at(-1)!.content : "";
+    const question: Msg = { id: crypto.randomUUID(), role: "user", content, ...(refs.length && { meta: { files: refs } }) };
     stick.current = true;
+    setView("chat");
     setError("");
-    if (!again) setDraft("");
+    if (!again) { setDraft(""); setUploads([]); }
     setMessages(again ? before.slice(0, -1) : [...before, question]);
-    setLive("");
+    setLive(previous);
+    setLiveMeta(how === "more" ? before.at(-1)!.meta ?? {} : {});
+    setStep(how === "more" ? "Devam ediyor" : "Gönderiliyor");
     const picked = skillId;
+    const inProject = projectId;
     let id = activeId;
     let created = false;
     let answer = "";
@@ -168,7 +226,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     try {
       if (!id) {
         const title = content.replace(/\s+/g, " ");
-        const c = await backend.create(title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title);
+        const c = await backend.create(title.length > 60 ? `${title.slice(0, 57).trimEnd()}…` : title, inProject);
         id = c.id;
         created = true;
         if (ticket === request.current) {
@@ -177,22 +235,32 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
         }
       }
       setSkillId(null);
-      meta = await backend.send(id, content, { mode, skill: picked ?? undefined, sources: active, regenerate: again || undefined }, (full) => {
-        answer = full;
-        if (ticket === request.current) setLive(full);
+      const mine = () => ticket === request.current;
+      meta = await backend.send(id, content, {
+        mode, model: model || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
+        regenerate: how === "again" || undefined, extend: how === "more" || undefined,
+      }, {
+        onText: (full) => { answer = full; if (mine()) setLive(previous + full); },
+        onStatus: (s) => { if (mine()) setStep(s); },
+        onMeta: (m) => { meta = m; if (mine()) setLiveMeta(m); },
       }, controller.signal);
     } catch (e) {
       if (!controller.signal.aborted) failure = say(e);
+      if (answer) meta = { ...meta, cut: true };
     }
     if (ticket === request.current) {
       setLive(null);
-      if (answer) setMessages((m) => [...m, { id: crypto.randomUUID(), role: "assistant", content: answer, meta }]);
-      else if (again) setMessages(before);
+      if (answer) {
+        const done: Msg = { id: crypto.randomUUID(), role: "assistant", content: previous + answer, meta };
+        setFreshId(done.id);
+        setMessages((m) => [...m, done]);
+      } else if (again) setMessages(before);
       if (failure) {
         setError(failure);
         if (!answer && !again) { // hiç yanıt gelmedi: soruyu kutuya geri koy
           setMessages(before);
-          setDraft((d) => d || content);
+          setDraft((d) => d || raw.trim());
+          setUploads((u) => (u.length ? u : sent));
           setSkillId(picked);
           if (created) setActiveId(null);
         }
@@ -203,7 +271,9 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   }
   const sendRef = useRef(send);
   sendRef.current = send;
-  const retry = useCallback(() => sendRef.current("", true), []);
+  const retry = useCallback(() => sendRef.current("", "again"), []);
+  const more = useCallback(() => sendRef.current("", "more"), []);
+  const showMemory = useCallback(() => setPanel({ kind: "settings", tab: "memory" }), []);
 
   async function act(work: () => Promise<void>) {
     try { await work(); setPanel(null); } catch (e) { setPanel(null); setError(say(e)); }
@@ -217,11 +287,21 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     for (const c of list ?? []) all.push({ baslik: c.title, tarih: c.updated_at, mesajlar: (await backend.messages(c.id)).map((m) => ({ kim: m.role === "user" ? "Siz" : "Consilia", metin: m.content })) });
     save("Consilia sohbetleri.json", new Blob([JSON.stringify(all, null, 2)], { type: "application/json" }));
   }
+  const linkOf = (token: string) => `${location.origin}/?paylasim=${token}`;
+  function openShare(c: Conversation) {
+    setLink(undefined);
+    setPanel({ kind: "share", target: c });
+    backend.shareToken(c.id).then((t) => setLink(t && linkOf(t)), () => setLink(null));
+  }
 
-  const blockContext = useMemo(() => ({ live: false, addSkill: saveSkill }), [backend]); // eslint-disable-line
-  const liveContext = useMemo(() => ({ live: true }), []);
+  const tools = useMemo<BlockTools>(() => ({
+    live: false, addSkill: saveSkill, ask: (t) => sendRef.current(t), images: { saved: backend.savedImage, make: backend.makeImage },
+  }), [backend]); // eslint-disable-line
+  const freshTools = useMemo<BlockTools>(() => ({ ...tools, fresh: true }), [tools]);
+  const liveTools = useMemo<BlockTools>(() => ({ live: true }), []);
   const empty = !activeId && messages.length === 0;
   const last = messages.length - 1;
+  const chosen = models.find((m) => m.id === model);
   const composer = (
     <div className="composer-wrap">
       {error && (
@@ -231,7 +311,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       )}
       <Composer value={draft} onChange={setDraft} busy={live !== null} onSend={() => send(draft)} onStop={() => abort.current?.abort()}
         focusKey={activeId ?? "new"} skills={picks} skill={skill} onSkill={(s) => setSkillId(s?.id ?? null)} sources={sources} active={active}
-        onSource={(id) => setActive((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]))} onConnect={() => go("apps")} />
+        onSource={(id) => setActive((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id].slice(-5)))} onConnect={() => go("apps")}
+        files={uploads} onFiles={attach} onDrop={detach} onError={setError} />
       <p className="fineprint">Consilia hata yapabilir. Önemli bilgileri ayrıca kontrol edin.</p>
     </div>
   );
@@ -245,116 +326,184 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   );
 
   return (
-    <div className={`app ${side ? "with-side" : ""}`}>
-      <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email}
-        onClose={() => setSide(false)} onNew={startNew} onView={go} onSelect={open}
-        onRename={(c) => { setField(c.title); setPanel({ kind: "rename", target: c }); }}
-        onDelete={(c) => setPanel({ kind: "delete", target: c })}
-        onSettings={() => { backend.usedToday().then(setUsed).catch(() => {}); if (narrow) setSide(false); setPanel({ kind: "settings" }); }} />
+    <FileContext.Provider value={backend.fileUrl}>
+      <div className={`app ${side ? "with-side" : ""}`}>
+        <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email} projects={projects} projectId={projectId}
+          onClose={() => setSide(false)} onNew={() => startNew()} onView={go} onSelect={open}
+          onProject={(id) => { leave(); setActiveId(null); setMessages([]); setProjectId(id); setView("project"); }} onNewProject={() => setPanel({ kind: "project", target: null })}
+          onMove={(c) => setPanel({ kind: "move", target: c })}
+          onRename={(c) => { setField(c.title); setPanel({ kind: "rename", target: c }); }}
+          onDelete={(c) => setPanel({ kind: "delete", target: c })}
+          onSettings={() => { backend.usedToday().then(setUsed).catch(() => {}); if (narrow) setSide(false); setPanel({ kind: "settings" }); }} />
 
-      <main className={`chat ${view === "chat" && empty ? "is-empty" : ""}`}>
-        <header className="chat-top">
-          {!side && <button type="button" className="icon-button" onClick={() => setSide(true)} aria-label="Menüyü aç"><Icon name={narrow ? "menu" : "panel"} size={22} /></button>}
-          <div className="mode">
-            <button type="button" aria-expanded={modes} onClick={() => setModes(!modes)}>Consilia <span>{MODES.find(([id]) => id === mode)![1]}</span><Icon name="chevron" size={18} /></button>
-            {modes && (
-              <div className="pop" role="radiogroup" aria-label="Yanıt türü">
-                {MODES.map(([id, name, text, icon]) => (
-                  <button key={id} type="button" className="option" role="radio" aria-checked={mode === id} onClick={() => { setMode(id); setModes(false); }}>
-                    <Icon name={icon} /><span><strong>{name}</strong><small>{text}</small></span>{mode === id && <Icon name="check" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {backend.demo && <button type="button" className="act" onClick={onSignOut}>Demodan çık</button>}
-          {(narrow || !side) && <button type="button" className="icon-button" onClick={startNew} aria-label="Yeni sohbet"><Icon name="compose" size={22} /></button>}
-        </header>
-
-        {view === "skills" && (
-          <div className="scroller">
-            <Skills own={own} off={off} onUse={trySkill} onSave={saveSkill}
-              onToggle={(id) => patchSettings({ skillsOff: off.includes(id) ? off.filter((x) => x !== id) : [...off, id] }).catch((e) => setError(say(e)))}
-              onRemove={async (id) => { await backend.removeSkill(id); setOwn((l) => l.filter((x) => x.id !== id)); }} />
-          </div>
-        )}
-        {view === "apps" && (
-          <div className="scroller">
-            <Apps demo={backend.demo} data={apps} notice={notice} onAction={async (action, data) => {
-              const r = await backend.connect(action, data);
-              if (action !== "google_start") {
-                setNotice(null);
-                if (action === "disconnect") setActive((a) => a.filter((x) => (data?.provider === "notion" ? x !== "notion" : x !== "gmail" && x !== "takvim")));
-                await loadApps();
-              }
-              return r;
-            }} />
-          </div>
-        )}
-        {view === "chat" && empty && (
-          <div className="home">
-            <Mark size={44} />
-            <h1>{me.name && !backend.demo ? `Merhaba ${me.name.split(" ")[0]}, nereden başlayalım?` : "Nereden başlayalım?"}</h1>
-            {!narrow && composer}
-            {starters}
-          </div>
-        )}
-        {view === "chat" && !empty && (
-          <div className="scroller" ref={scroller} onScroll={(e) => {
-            const el = e.currentTarget;
-            const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-            stick.current = gap < 80;
-            setAway(gap > 240);
-          }}>
-            <div className="thread" aria-busy={live !== null}>
-              {loading && <div className="thinking" role="status"><Mark size={26} state="thinking" /><span>Sohbet açılıyor</span></div>}
-              <BlockContext.Provider value={blockContext}>
-                {messages.map((m, i) => <Message key={m.id} role={m.role} content={m.content} meta={m.meta} onAgain={i === last && m.role === "assistant" && live === null ? retry : undefined} />)}
-              </BlockContext.Provider>
-              {live === "" && <div className="thinking" role="status"><Mark size={26} state="thinking" /><span>{active.length ? "Kaynaklar okunuyor" : "Düşünüyor"}</span></div>}
-              {live && <BlockContext.Provider value={liveContext}><Message role="assistant" content={live} live /></BlockContext.Provider>}
+        <main className={`chat ${view === "chat" && empty ? "is-empty" : ""}`}>
+          <header className="chat-top">
+            {!side && <button type="button" className="icon-button" onClick={() => setSide(true)} aria-label="Menüyü aç"><Icon name={narrow ? "menu" : "panel"} size={22} /></button>}
+            <div className="mode">
+              <button type="button" aria-expanded={modes} onClick={() => setModes(!modes)}>{!narrow && "Consilia "}<span>{MODES.find(([id]) => id === mode)![1]}{chosen && mode !== "kurul" ? `, ${chosen.name}` : ""}</span><Icon name="chevron" size={18} /></button>
+              {modes && (
+                <div className="pop">
+                  <div role="radiogroup" aria-label="Yanıt türü">
+                    {MODES.map(([id, name, text, icon]) => (
+                      <button key={id} type="button" className="option" role="radio" aria-checked={mode === id} onClick={() => { setMode(id); setModes(false); }}>
+                        <Icon name={icon} /><span><strong>{name}</strong><small>{text}</small></span>{mode === id && <Icon name="check" />}
+                      </button>
+                    ))}
+                  </div>
+                  {models.length > 0 && mode !== "kurul" && (
+                    <div role="radiogroup" aria-label="Model">
+                      <h3>Model</h3>
+                      {[{ id: "", name: "Otomatik" }, ...models].map((m) => (
+                        <button key={m.id} type="button" className="option small" role="radio" aria-checked={model === m.id} onClick={() => { setModel(m.id); setModes(false); }}>
+                          <span><strong>{m.name}</strong></span>{model === m.id && <Icon name="check" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
-        {view === "chat" && away && !empty && (
-          <button type="button" className="to-end" aria-label="Son mesaja in" onClick={() => {
-            stick.current = true;
-            scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
-          }}><Icon name="down" /></button>
-        )}
-        {view === "chat" && (narrow || !empty) && composer}
-      </main>
+            {view === "chat" && current && !backend.demo && messages.length > 0 && <button type="button" className="icon-button" onClick={() => openShare(current)} aria-label="Sohbeti paylaş" title="Sohbeti paylaş"><Icon name="share" size={21} /></button>}
+            {backend.demo && <button type="button" className="act" onClick={onSignOut}>Demodan çık</button>}
+            {(narrow || !side) && <button type="button" className="icon-button" onClick={() => startNew()} aria-label="Yeni sohbet"><Icon name="compose" size={22} /></button>}
+          </header>
 
-      {panel?.kind === "settings" && (
-        <Settings demo={backend.demo} me={me} look={look} used={used} chats={list?.length ?? 0} onLook={changeLook}
-          onSave={(name, about, style) => patchSettings({ about, style }, name)} onExport={exportChats}
-          onClear={() => setPanel({ kind: "clear" })} onSignOut={onSignOut} onClose={() => setPanel(null)} />
-      )}
-      {panel?.kind === "rename" && (
-        <Dialog title="Sohbetin adını değiştir" onClose={() => setPanel(null)}>
-          <form className="stack" onSubmit={(e) => {
-            e.preventDefault();
-            const { target } = panel;
-            act(async () => { await backend.retitle(target.id, field.trim()); await refresh(); });
-          }}>
-            <label className="field"><span>Yeni ad</span><input value={field} onChange={(e) => setField(e.target.value)} maxLength={120} autoFocus /></label>
-            <button className="button" disabled={!field.trim()}>Adı değiştir</button>
-          </form>
-        </Dialog>
-      )}
-      {(panel?.kind === "delete" || panel?.kind === "clear") && (
-        <Dialog title={panel.kind === "clear" ? "Tüm sohbetler silinsin mi?" : "Sohbet silinsin mi?"} onClose={() => setPanel(null)}>
-          <p>{panel.kind === "clear" ? `${list?.length ?? 0} sohbetin tamamı` : `“${panel.target.title}”`} kalıcı olarak silinir. Geri alınamaz.</p>
-          <div className="actions">
-            <button type="button" className="button secondary" onClick={() => setPanel(null)}>Vazgeç</button>
-            <button type="button" className="button destructive" onClick={() => act(async () => {
-              if (panel.kind === "clear") { startNew(); await backend.removeAll(); }
-              else { if (panel.target.id === activeId) startNew(); await backend.remove(panel.target.id); }
+          {view === "skills" && (
+            <div className="scroller">
+              <Skills own={own} off={off} onUse={trySkill} onSave={saveSkill}
+                onToggle={(id) => patchSettings({ skillsOff: off.includes(id) ? off.filter((x) => x !== id) : [...off, id] }).catch((e) => setError(say(e)))}
+                onRemove={async (id) => { await backend.removeSkill(id); setOwn((l) => l.filter((x) => x.id !== id)); }} />
+            </div>
+          )}
+          {view === "apps" && (
+            <div className="scroller">
+              <Apps demo={backend.demo} data={apps} notice={notice} onTry={(id) => { startNew(); setActive([id]); }} onAction={async (action, data) => {
+                const r = await backend.connect(action, data);
+                if (action !== "google_start") {
+                  setNotice(null);
+                  if (action === "disconnect") setActive((a) => a.filter((x) => (data?.provider === "google" ? !["gmail", "takvim", "drive"].includes(x) : x !== data?.provider)));
+                  await loadApps();
+                }
+                return r;
+              }} />
+            </div>
+          )}
+          {view === "project" && project && (
+            <div className="scroller">
+              <ProjectPage backend={backend} project={project} chats={(list ?? []).filter((c) => c.project_id === project.id)}
+                onEdit={() => setPanel({ kind: "project", target: project })} onOpen={open} onNew={() => startNew(project.id)} />
+            </div>
+          )}
+          {view === "chat" && empty && (
+            <div className="home">
+              <Mark size={44} />
+              <h1>{me.name && !backend.demo ? `Merhaba ${me.name.split(" ")[0]}, nereden başlayalım?` : "Nereden başlayalım?"}</h1>
+              {project && <p className="in-project"><Icon name="folder" size={18} />{project.name}</p>}
+              {!narrow && composer}
+              {starters}
+            </div>
+          )}
+          {view === "chat" && !empty && (
+            <div className="scroller" ref={scroller} onScroll={(e) => {
+              const el = e.currentTarget;
+              const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+              stick.current = gap < 80;
+              setAway(gap > 240);
+            }}>
+              <div className="thread" aria-busy={live !== null}>
+                {loading && <div className="thinking" role="status"><Mark size={26} state="thinking" /><span>Sohbet açılıyor</span></div>}
+                {messages.map((m, i) => (
+                  <BlockContext.Provider key={m.id} value={m.id === freshId ? freshTools : tools}>
+                    <Message role={m.role} content={m.content} meta={m.meta} onAgain={i === last && m.role === "assistant" && live === null ? retry : undefined}
+                      onMore={i === last && live === null ? more : undefined} onMemory={showMemory} />
+                  </BlockContext.Provider>
+                ))}
+                {live && <BlockContext.Provider value={liveTools}><Message role="assistant" content={live} meta={liveMeta} live /></BlockContext.Provider>}
+                {live === "" && <div className="thinking" role="status"><Mark size={26} state="thinking" /><span>{step}</span></div>}
+              </div>
+            </div>
+          )}
+          {view === "chat" && away && !empty && (
+            <button type="button" className="to-end" aria-label="Son mesaja in" onClick={() => {
+              stick.current = true;
+              scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
+            }}><Icon name="down" /></button>
+          )}
+          {view === "chat" && (narrow || !empty) && composer}
+        </main>
+
+        {panel?.kind === "settings" && (
+          <Settings backend={backend} tab={panel.tab} demo={backend.demo} me={me} look={look} used={used} chats={list?.length ?? 0} onLook={changeLook}
+            onSave={(name, about, style) => patchSettings({ about, style }, name)} onMemoryOff={(memoryOff) => patchSettings({ memoryOff })} onExport={exportChats}
+            onClear={() => setPanel({ kind: "clear" })} onSignOut={onSignOut} onClose={() => setPanel(null)} />
+        )}
+        {panel?.kind === "project" && (
+          <ProjectForm project={panel.target} onClose={() => setPanel(null)}
+            onSave={async (p) => {
+              const saved = await backend.saveProject(p);
+              setProjects((l) => (p.id ? l.map((x) => (x.id === saved.id ? saved : x)) : [...l, saved]));
+              setPanel(null);
+              if (!p.id) { leave(); setActiveId(null); setMessages([]); setProjectId(saved.id); setView("project"); }
+            }}
+            onRemove={panel.target ? async () => {
+              const { id } = panel.target!;
+              await backend.removeProject(id);
+              setProjects((l) => l.filter((x) => x.id !== id));
+              setPanel(null);
+              startNew();
               await refresh();
-            })}>{panel.kind === "clear" ? "Tümünü sil" : "Sil"}</button>
-          </div>
-        </Dialog>
-      )}
-    </div>
+            } : undefined} />
+        )}
+        {panel?.kind === "move" && (
+          <Dialog title="Projeye taşı" onClose={() => setPanel(null)}>
+            <div>
+              {[...projects, { id: null, name: "Proje dışında" }].map((p) => (
+                <button key={p.id ?? "yok"} type="button" className="option" onClick={() => act(async () => { await backend.move(panel.target.id, p.id); await refresh(); })}>
+                  <Icon name={p.id ? "folder" : "close"} /><span><strong>{p.name}</strong></span>{panel.target.project_id === p.id && <Icon name="check" />}
+                </button>
+              ))}
+            </div>
+          </Dialog>
+        )}
+        {panel?.kind === "share" && (
+          <Dialog title="Sohbeti paylaş" onClose={() => setPanel(null)}>
+            <p>{link ? "Bağlantıyı bilen herkes bu sohbetin paylaştığınız andaki halini okuyabilir. Sonraki mesajlar eklenmez." : "Bağlantıyı bilen herkes bu sohbeti okuyabilir. Yazdıklarınızda özel bilgi olmadığından emin olun. Eklediğiniz dosyalar paylaşılmaz."}</p>
+            {link && <input className="share-link" readOnly value={link} aria-label="Paylaşım bağlantısı" onFocus={(e) => e.target.select()} />}
+            <div className="card-actions">
+              {link ? <>
+                <CopyButton text={() => link} label="Bağlantıyı kopyala" />
+                <button type="button" className="act" onClick={async () => { try { setLink(linkOf(await backend.share(panel.target.id))); } catch (e) { setPanel(null); setError(say(e)); } }}><Icon name="refresh" size={18} />Son hali yükle</button>
+                <button type="button" className="act danger" onClick={async () => { try { await backend.unshare(panel.target.id); setLink(null); } catch (e) { setPanel(null); setError(say(e)); } }}>Paylaşımı kapat</button>
+              </> : <button type="button" className="button" disabled={link === undefined} onClick={async () => { try { setLink(linkOf(await backend.share(panel.target.id))); } catch (e) { setPanel(null); setError(say(e)); } }}><Icon name="link" />Bağlantı oluştur</button>}
+            </div>
+          </Dialog>
+        )}
+        {panel?.kind === "rename" && (
+          <Dialog title="Sohbetin adını değiştir" onClose={() => setPanel(null)}>
+            <form className="stack" onSubmit={(e) => {
+              e.preventDefault();
+              const { target } = panel;
+              act(async () => { await backend.retitle(target.id, field.trim()); await refresh(); });
+            }}>
+              <label className="field"><span>Yeni ad</span><input value={field} onChange={(e) => setField(e.target.value)} maxLength={120} autoFocus /></label>
+              <button className="button" disabled={!field.trim()}>Adı değiştir</button>
+            </form>
+          </Dialog>
+        )}
+        {(panel?.kind === "delete" || panel?.kind === "clear") && (
+          <Dialog title={panel.kind === "clear" ? "Tüm sohbetler silinsin mi?" : "Sohbet silinsin mi?"} onClose={() => setPanel(null)}>
+            <p>{panel.kind === "clear" ? `${list?.length ?? 0} sohbetin tamamı` : `“${panel.target.title}”`} ve içindeki dosyalar kalıcı olarak silinir. Geri alınamaz.</p>
+            <div className="actions">
+              <button type="button" className="button secondary" onClick={() => setPanel(null)}>Vazgeç</button>
+              <button type="button" className="button destructive" onClick={() => act(async () => {
+                if (panel.kind === "clear") { startNew(); await backend.removeAll(); }
+                else { if (panel.target.id === activeId) startNew(); await backend.remove(panel.target.id); }
+                await refresh();
+              })}>{panel.kind === "clear" ? "Tümünü sil" : "Sil"}</button>
+            </div>
+          </Dialog>
+        )}
+      </div>
+    </FileContext.Provider>
   );
 }

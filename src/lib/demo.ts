@@ -1,6 +1,83 @@
 // "Demoyu gez" modunun hazır yanıtları. Gerçek yapay zekaya bağlanmaz.
 const F = "```";
 const BY_SKILL: Record<string, string> = {
+  gorsel: `${F}gorsel
+oran: yatay
+tarif: Cozy independent coffee shop storefront at dusk, warm amber light through large windows, wooden sign without letters, wet cobblestone street reflecting the glow, a bicycle leaning by the door, soft photographic style, wide angle, no text
+${F}`,
+  video: `${F}video
+başlık: Kahve Durağı tanıtımı
+oran: dikey
+renk: #123c42, #e3ee86
+müzik: sakin
+---
+süre: 3
+metin: Sabahın en güzel molası
+---
+süre: 3
+metin: Her gün taze kavrulur
+alt: Küçük partiler halinde, dükkânda
+---
+süre: 3
+metin: Yanında ev yapımı kek
+---
+süre: 3
+metin: İlk kahveniz bizden
+alt: [Adres], 07.00'den itibaren
+${F}
+
+Köşeli parantezli yeri adresinizle değiştirmemi isteyebilirsiniz.`,
+  uygulama: `${F}html
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hesap bölme</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3efe4; color: #1e2b25; font: 18px/1.4 system-ui, sans-serif; }
+  main { width: min(360px, 90vw); }
+  h1 { font-size: 30px; line-height: 1.1; margin: 0 0 20px; }
+  label { display: block; margin: 14px 0 6px; }
+  input { width: 100%; box-sizing: border-box; height: 52px; padding: 0 14px; border: 2px solid #1e2b25; border-radius: 10px; background: #fff; font: inherit; }
+  output { display: block; margin-top: 24px; padding: 20px; border-radius: 10px; background: #1f5c43; color: #fff; }
+  output b { display: block; font-size: 40px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hesabı bölelim</h1>
+  <label for="t">Toplam (TL)</label><input id="t" type="number" min="0" value="1200">
+  <label for="k">Kişi sayısı</label><input id="k" type="number" min="1" value="4">
+  <label for="b">Bahşiş (%)</label><input id="b" type="number" min="0" value="10">
+  <output id="s"></output>
+</main>
+<script>
+  const el = (id) => document.getElementById(id);
+  function hesapla() {
+    const toplam = Math.max(0, +el("t").value || 0), kisi = Math.max(1, Math.floor(+el("k").value) || 1), oran = Math.max(0, +el("b").value || 0);
+    const pay = toplam * (1 + oran / 100) / kisi;
+    el("s").innerHTML = "Kişi başı<b>" + pay.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + " TL</b>";
+  }
+  document.querySelectorAll("input").forEach((x) => x.addEventListener("input", hesapla));
+  hesapla();
+</script>
+</body>
+</html>
+${F}
+
+Tutarları değiştirince sonuç anında güncellenir.`,
+  kod: `${F}python
+# dosya_say.py
+from collections import Counter
+
+dosyalar = ["rapor.pdf", "foto.jpg", "liste.xlsx", "tatil.jpg"]
+turler = Counter(ad.rsplit(".", 1)[-1] for ad in dosyalar)
+for tur, adet in turler.most_common():
+    print(f"{tur}: {adet}")
+${F}
+
+Dosyaları uzantısına göre sayar. "Çalıştır" ile sonucu görebilirsiniz.`,
   grafik: `${F}grafik
 tür: çubuk
 başlık: Satışlar nisanda en yüksek noktaya çıktı
@@ -91,5 +168,7 @@ export function demoReply(skill?: string): string {
   const hit = skill && BY_SKILL[skill];
   return hit
     ? `${note}\n\n${hit}`
-    : `${note}\n\nDemoda yalnızca bazı beceriler örnek gösterir. Şunları deneyin:\n\n- "Grafik çiz" ile bir grafik\n- "Sunum yap" ile slaytlar\n- "Tablo hazırla" ile Excel'de açılan bir tablo\n- "E-posta yaz" ile Gmail'de açılan bir taslak`;
+    : `${note}\n\nDemoda yalnızca bazı beceriler örnek gösterir. Şunları deneyin:\n\n- "Hesap makinesi yap" ile çalışan bir uygulama
+- "Tanıtım videosu yap" ile müzikli bir video
+- "Grafik çiz" ile bir grafik\n- "Sunum yap" ile slaytlar\n- "Tablo hazırla" ile Excel'de açılan bir tablo\n- "E-posta yaz" ile Gmail'de açılan bir taslak`;
 }

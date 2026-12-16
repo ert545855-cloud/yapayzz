@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Conversation } from "../lib/backend.ts";
+import type { Conversation, Project } from "../lib/backend.ts";
 import { Icon } from "./Icon.tsx";
 import { Logo } from "./Mark.tsx";
 
-export type View = "chat" | "skills" | "apps";
+export type View = "chat" | "skills" | "apps" | "project";
 interface Props {
   open: boolean;
   view: View;
@@ -15,6 +15,11 @@ interface Props {
   onNew: () => void;
   onView: (v: View) => void;
   onSelect: (id: string) => void;
+  projects: Project[];
+  projectId: string | null;
+  onProject: (id: string) => void;
+  onNewProject: () => void;
+  onMove: (c: Conversation) => void;
   onRename: (c: Conversation) => void;
   onDelete: (c: Conversation) => void;
   onSettings: () => void;
@@ -75,9 +80,15 @@ export function Sidebar(p: Props) {
           <button type="button" aria-expanded={query !== null} onClick={() => setQuery(query === null ? "" : null)}><Icon name="search" />Sohbetlerde ara</button>
           {query !== null && <input type="search" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Başlık yazın" aria-label="Sohbetlerde ara" />}
           <button type="button" aria-current={p.view === "skills" ? "page" : undefined} onClick={() => p.onView("skills")}><Icon name="spark" />Beceriler</button>
-          <button type="button" aria-current={p.view === "apps" ? "page" : undefined} onClick={() => p.onView("apps")}><Icon name="plug" />Entegrasyonlar</button>
+          <button type="button" aria-current={p.view === "apps" ? "page" : undefined} onClick={() => p.onView("apps")}><Icon name="plug" />Eklentiler</button>
         </nav>
         <div className="history">
+          <section>
+            <h2 className="with-add">Projeler<button type="button" onClick={p.onNewProject} aria-label="Yeni proje" title="Yeni proje"><Icon name="plus" size={18} /></button></h2>
+            <ul>{p.projects.map((x) => (
+              <li key={x.id} className={p.view === "project" && p.projectId === x.id ? "active" : ""}><button type="button" className="row folder" onClick={() => p.onProject(x.id)}><Icon name="folder" size={18} /><span>{x.name}</span></button></li>
+            ))}</ul>
+          </section>
           {p.list === null && <p className="muted">Sohbetler yükleniyor…</p>}
           {p.list?.length === 0 && <p className="muted">Sohbetleriniz burada birikecek.</p>}
           {p.list && p.list.length > 0 && groups.length === 0 && <p className="muted">“{query}” ile eşleşen sohbet yok.</p>}
@@ -95,6 +106,7 @@ export function Sidebar(p: Props) {
                       {menu === c.id && (
                         <div className="row-menu">
                           <button type="button" onClick={() => { setMenu(null); p.onRename(c); }}><Icon name="edit" size={18} />Adını değiştir</button>
+                          {p.projects.length > 0 && <button type="button" onClick={() => { setMenu(null); p.onMove(c); }}><Icon name="folder" size={18} />Projeye taşı</button>}
                           <button type="button" className="danger" onClick={() => { setMenu(null); p.onDelete(c); }}><Icon name="trash" size={18} />Sil</button>
                         </div>
                       )}

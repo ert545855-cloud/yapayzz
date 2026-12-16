@@ -3,17 +3,33 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { DEMO_ONLY, SUPABASE_KEY, SUPABASE_URL } from "../config.ts";
 import { pickSkill, SKILLS } from "../../supabase/functions/_shared/skills.ts";
 import { demoReply } from "./demo.ts";
+import type { ReadFile } from "./files.ts";
+import { SIZE, type Ratio } from "./film.ts";
 export { takeGoogleReturn };
 
-export type Mode = "hizli" | "derin";
-export interface Conversation { id: string; title: string; updated_at: string }
-export interface Meta { skill?: string; sources?: { id: string; name: string; ok: boolean; note?: string }[] }
+export type Mode = "hizli" | "derin" | "kurul";
+export interface Conversation { id: string; title: string; updated_at: string; project_id: string | null }
+export interface FileRef { id: string; name: string; kind: "text" | "image"; path?: string | null }
+export interface Meta {
+  skill?: string;
+  model?: string;
+  sources?: { id: string; name: string; ok: boolean; note?: string }[];
+  council?: { model: string; text: string }[];
+  memory?: string[];
+  files?: FileRef[];
+  /** Yanıt uzunluk sınırında kesildi. */
+  cut?: boolean;
+}
+export interface Project { id: string; name: string; instructions: string }
+export interface Memory { id: string; content: string }
+export interface Shared { title: string; created_at: string; messages: { role: "user" | "assistant"; content: string }[] }
 export interface Message { id: string; role: "user" | "assistant"; content: string; meta?: Meta }
 export interface OwnSkill { id: string; name: string; description: string; instructions: string }
-export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[] }
+export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean }
 export interface Profile { name: string; email: string; settings: Settings }
-export interface Connections { ready: { google: boolean; notion: boolean }; connected: { provider: string; account: string }[] }
-export interface SendOptions { mode: Mode; skill?: string; sources: string[]; regenerate?: boolean }
+export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
+export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean }
+export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void }
 
 /** Ekranların ihtiyaç duyduğu her şey. Gerçek ve demo sürümü aynı arayüzü uygular. */
 export interface Backend {
@@ -23,7 +39,8 @@ export interface Backend {
   usedToday(): Promise<number>;
   conversations(): Promise<Conversation[]>;
   messages(conversationId: string): Promise<Message[]>;
-  create(title: string): Promise<Conversation>;
+  create(title: string, projectId: string | null): Promise<Conversation>;
+  move(id: string, projectId: string | null): Promise<void>;
   retitle(id: string, title: string): Promise<void>;
   remove(id: string): Promise<void>;
   removeAll(): Promise<void>;
@@ -31,9 +48,27 @@ export interface Backend {
   saveSkill(skill: Omit<OwnSkill, "id"> & { id?: string }): Promise<OwnSkill>;
   removeSkill(id: string): Promise<void>;
   connections(): Promise<Connections>;
-  /** action: google_start, google_finish, notion_connect, disconnect */
+  /** action: google_start, google_finish, token_connect, disconnect */
   connect(action: string, data?: Record<string, string>): Promise<{ url?: string }>;
-  send(id: string, content: string, options: SendOptions, onText: (full: string) => void, signal: AbortSignal): Promise<Meta>;
+  models(): Promise<{ id: string; name: string }[]>;
+  projects(): Promise<Project[]>;
+  saveProject(project: Omit<Project, "id"> & { id?: string }): Promise<Project>;
+  removeProject(id: string): Promise<void>;
+  projectFiles(id: string): Promise<FileRef[]>;
+  addFile(file: ReadFile, projectId?: string): Promise<FileRef>;
+  removeFile(file: FileRef): Promise<void>;
+  /** Özel klasördeki görselin bir saatlik adresi */
+  fileUrl(path: string): Promise<string>;
+  memories(): Promise<Memory[]>;
+  addMemory(content: string): Promise<Memory>;
+  removeMemory(id: string): Promise<void>;
+  shareToken(conversationId: string): Promise<string | null>;
+  share(conversationId: string): Promise<string>;
+  unshare(conversationId: string): Promise<void>;
+  /** Daha önce üretilen görselin adresi, yoksa null */
+  savedImage(prompt: string, ratio: Ratio): Promise<{ url: string; version: number } | null>;
+  makeImage(prompt: string, ratio: Ratio, version: number, onWait: (seconds: number) => void): Promise<string>;
+  send(id: string, content: string, options: SendOptions, events: SendEvents, signal: AbortSignal): Promise<Meta>;
 }
 
 export const supabase: SupabaseClient | null = DEMO_ONLY ? null : createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -44,6 +79,37 @@ const check = (error: { message: string } | null, message: string) => {
     throw new Error(message);
   }
 };
+
+const imageKey = async (prompt: string, ratio: Ratio) => {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ratio}|${prompt}`));
+  return [...new Uint8Array(hash)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+const pictureUrl = (prompt: string, ratio: Ratio) => {
+  const [w, h] = SIZE[ratio];
+  return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 900))}?width=${w}&height=${h}&seed=${Math.floor(Math.random() * 1e6)}`;
+};
+/** Ücretsiz servis kişi başına 45 saniyede bir görsel verir; sıra gelene kadar bekler. */
+async function fetchPicture(url: string, onWait: (seconds: number) => void) {
+  for (let tries = 0; tries < 4; tries++) {
+    const res = await fetch(url, { headers: { Accept: "image/*" } }).catch(() => null);
+    if (res?.ok && res.headers.get("content-type")?.startsWith("image/")) return await res.blob();
+    for (let left = 46; left > 0; left--) {
+      onWait(left);
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+    onWait(0);
+  }
+  throw new Error("Görsel servisi şu an çok yoğun. Birkaç dakika sonra yeniden deneyin.");
+}
+const full = (message: string | undefined, text: string, other: string) => (message?.includes("sinir_doldu") ? text : other);
+
+/** Paylaşılan sohbeti okur. Giriş gerekmez. */
+export async function readShare(token: string): Promise<Shared | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.rpc("read_share", { p_token: token });
+  check(error, "Sohbet açılamadı. Sayfayı yenileyin.");
+  return data as Shared | null;
+}
 
 export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: string }): Backend {
   const call = async (name: string, body: unknown, signal?: AbortSignal) => {
@@ -63,6 +129,17 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
     }
     return res;
   };
+  const bucket = db.storage.from("dosyalar");
+  const signed = async (path: string) => {
+    const { data, error } = await bucket.createSignedUrl(path, 3600);
+    check(error, "Görsel açılamadı.");
+    return data!.signedUrl;
+  };
+  const dropImages = async (conversationId?: string) => {
+    const rows = db.from("files").select("path").not("path", "is", null);
+    const { data } = await (conversationId ? rows.eq("conversation_id", conversationId) : rows.filter("conversation_id", "not.is", null));
+    if (data?.length) await bucket.remove(data.map((f) => f.path as string));
+  };
   return {
     demo: false,
     async profile() {
@@ -80,7 +157,7 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       return data?.count ?? 0;
     },
     async conversations() {
-      const { data, error } = await db.from("conversations").select("id, title, updated_at")
+      const { data, error } = await db.from("conversations").select("id, title, updated_at, project_id")
         .order("updated_at", { ascending: false }).limit(200);
       check(error, "Sohbetler yüklenemedi. Sayfayı yenileyin.");
       return data ?? [];
@@ -91,20 +168,26 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       check(error, "Mesajlar yüklenemedi. Sohbeti yeniden açın.");
       return (data ?? []) as Message[];
     },
-    async create(title) {
-      const { data, error } = await db.from("conversations").insert({ title }).select("id, title, updated_at").single();
+    async create(title, project_id) {
+      const { data, error } = await db.from("conversations").insert({ title, project_id }).select("id, title, updated_at, project_id").single();
       check(error, "Sohbet açılamadı. Bağlantınızı kontrol edip yeniden deneyin.");
       return data as Conversation;
+    },
+    async move(id, project_id) {
+      const { error } = await db.from("conversations").update({ project_id }).eq("id", id);
+      check(error, "Sohbet taşınamadı. Yeniden deneyin.");
     },
     async retitle(id, title) {
       const { error } = await db.from("conversations").update({ title }).eq("id", id);
       check(error, "Başlık değiştirilemedi. Yeniden deneyin.");
     },
     async remove(id) {
+      await dropImages(id);
       const { error } = await db.from("conversations").delete().eq("id", id);
       check(error, "Sohbet silinemedi. Yeniden deneyin.");
     },
     async removeAll() {
+      await dropImages();
       const { error } = await db.from("conversations").delete().eq("user_id", user.id);
       check(error, "Sohbetler silinemedi. Yeniden deneyin.");
     },
@@ -125,19 +208,117 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
     },
     connections: async () => (await call("connections", { action: "status" })).json(),
     connect: async (action, data = {}) => (await call("connections", { action, ...data })).json(),
-    async send(id, content, { mode, skill, sources, regenerate }, onText, signal) {
-      const res = await call("chat", { conversation_id: id, content, mode, skill, sources, regenerate }, signal);
+    async models() {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/chat`).catch(() => null);
+      return (await res?.json().catch(() => null))?.modeller ?? [];
+    },
+    async projects() {
+      const { data, error } = await db.from("projects").select("id, name, instructions").order("created_at");
+      check(error, "Projeler yüklenemedi. Sayfayı yenileyin.");
+      return data ?? [];
+    },
+    async saveProject({ id, ...project }) {
+      const query = id ? db.from("projects").update(project).eq("id", id) : db.from("projects").insert(project);
+      const { data, error } = await query.select("id, name, instructions").single();
+      check(error, full(error?.message, "En fazla 50 proje açabilirsiniz.", "Proje kaydedilemedi. Yeniden deneyin."));
+      return data as Project;
+    },
+    async removeProject(id) {
+      const { data } = await db.from("files").select("path").eq("project_id", id).not("path", "is", null);
+      if (data?.length) await bucket.remove(data.map((f) => f.path as string));
+      const { error } = await db.from("projects").delete().eq("id", id);
+      check(error, "Proje silinemedi. Yeniden deneyin.");
+    },
+    async projectFiles(id) {
+      const { data, error } = await db.from("files").select("id, name, kind, path").eq("project_id", id).order("created_at");
+      check(error, "Proje dosyaları yüklenemedi.");
+      return (data ?? []) as FileRef[];
+    },
+    async addFile(file, project_id) {
+      let path: string | null = null;
+      if (file.blob) {
+        path = `${user.id}/${crypto.randomUUID()}.jpg`;
+        const { error } = await bucket.upload(path, file.blob, { contentType: "image/jpeg" });
+        check(error, "Fotoğraf yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.");
+      }
+      const { data, error } = await db.from("files").insert({ name: file.name.slice(0, 200), kind: file.kind, content: file.content, path, ...(project_id && { project_id }) }).select("id, name, kind, path").single();
+      check(error, full(error?.message, "Dosya sınırınız doldu. Eski sohbetleri silip yeniden deneyin.", "Dosya kaydedilemedi. Yeniden deneyin."));
+      return data as FileRef;
+    },
+    async removeFile(file) {
+      if (file.path) await bucket.remove([file.path]);
+      const { error } = await db.from("files").delete().eq("id", file.id);
+      check(error, "Dosya silinemedi. Yeniden deneyin.");
+    },
+    fileUrl: signed,
+    async memories() {
+      const { data, error } = await db.from("memories").select("id, content").order("created_at", { ascending: false });
+      check(error, "Hafıza yüklenemedi.");
+      return data ?? [];
+    },
+    async addMemory(content) {
+      const { data, error } = await db.from("memories").insert({ content }).select("id, content").single();
+      check(error, full(error?.message, "Hafıza doldu. Önce birkaç bilgiyi silin.", "Kaydedilemedi. Yeniden deneyin."));
+      return data as Memory;
+    },
+    async removeMemory(id) {
+      const { error } = await db.from("memories").delete().eq("id", id);
+      check(error, "Silinemedi. Yeniden deneyin.");
+    },
+    async shareToken(id) {
+      const { data, error } = await db.from("shares").select("token").eq("conversation_id", id).maybeSingle();
+      check(error, "Paylaşım bilgisi okunamadı.");
+      return data?.token ?? null;
+    },
+    async share(id) {
+      const { data, error } = await db.rpc("share_conversation", { p_conversation: id });
+      check(error, "Bağlantı oluşturulamadı. Yeniden deneyin.");
+      return data as string;
+    },
+    async unshare(id) {
+      const { error } = await db.from("shares").delete().eq("conversation_id", id);
+      check(error, "Paylaşım kapatılamadı. Yeniden deneyin.");
+    },
+    async savedImage(prompt, ratio) {
+      const key = await imageKey(prompt, ratio);
+      const { data } = await bucket.list(`${user.id}/uretim`, { search: key, limit: 100 });
+      const versions = (data ?? []).map((f) => Number(f.name.match(/-(\d+)\.jpg$/)?.[1])).filter(Boolean);
+      if (!versions.length) return null;
+      const version = Math.max(...versions);
+      return { version, url: await signed(`${user.id}/uretim/${key}-${version}.jpg`) };
+    },
+    async makeImage(prompt, ratio, version, onWait) {
+      const key = `${await imageKey(prompt, ratio)}-${version}`;
+      const r = await (await call("media", { prompt, ratio, key })).json() as { path?: string; external?: string };
+      if (r.path) return signed(r.path);
+      const blob = await fetchPicture(r.external!, onWait);
+      await bucket.upload(`${user.id}/uretim/${key}.jpg`, blob, { contentType: blob.type });
+      return URL.createObjectURL(blob);
+    },
+    async send(id, content, options, { onText, onStatus, onMeta }, signal) {
+      const res = await call("chat", { v: 2, conversation_id: id, content, ...options }, signal);
       if (!res.body) throw new Error("Yanıt alınamadı. Yeniden deneyin.");
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let full = "";
+      let text = "", buffer = "", failure = "";
+      let meta: Meta = {};
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        full += value;
-        onText(full);
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop()!;
+        for (const line of lines) {
+          if (!line) continue;
+          const e = JSON.parse(line) as { d?: string; s?: string; m?: Meta; e?: string };
+          if (e.d) text += e.d;
+          if (e.s) onStatus(e.s);
+          if (e.m) { meta = e.m; onMeta(meta); }
+          if (e.e) failure = e.e;
+        }
+        if (text) onText(text);
       }
-      if (!full) throw new Error("Boş yanıt geldi. Yeniden deneyin.");
-      try { return JSON.parse(decodeURIComponent(res.headers.get("x-consilia-meta") ?? "%7B%7D")); } catch { return {}; }
+      if (failure) throw new Error(failure);
+      if (!text) throw new Error("Boş yanıt geldi. Yeniden deneyin.");
+      return meta;
     },
   };
 }
@@ -147,6 +328,10 @@ export function demoBackend(): Backend {
   let me: Profile = { name: "Misafir", email: "Hesapsız gezinti", settings: {} };
   let list: Conversation[] = [];
   let own: OwnSkill[] = [];
+  let projects: Project[] = [];
+  let memories: Memory[] = [];
+  let files: (FileRef & { project?: string; url?: string })[] = [];
+  const pictures = new Map<string, { url: string; version: number }>();
   let used = 0;
   const store = new Map<string, Message[]>();
   const id = () => crypto.randomUUID();
@@ -155,11 +340,12 @@ export function demoBackend(): Backend {
     return { text: demoReply(skill?.id), meta: skill ? { skill: skill.name } : {} };
   };
   const seed = (title: string, question: string, hoursAgo: number) => {
-    const c = { id: id(), title, updated_at: new Date(Date.now() - hoursAgo * 36e5).toISOString() };
+    const c = { id: id(), title, updated_at: new Date(Date.now() - hoursAgo * 36e5).toISOString(), project_id: null };
     const r = reply(question);
     list.push(c);
     store.set(c.id, [{ id: id(), role: "user", content: question }, { id: id(), role: "assistant", content: r.text, meta: r.meta }]);
   };
+  seed("Hesap bölme aracı", "Kişi başı hesap bölen uygulama yap", 1);
   seed("Satış grafiği", "Grafik çiz: Ocak 120, Şubat 150, Mart 135, Nisan 180 satış", 2);
   seed("Tanıtım sunumu", "Kafe için kısa bir tanıtım sunumu yap", 30);
   seed("Aylık bütçe tablosu", "Aylık ev bütçesi için takip tablosu hazırla", 120);
@@ -170,8 +356,9 @@ export function demoBackend(): Backend {
     usedToday: async () => used,
     conversations: async () => [...list].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     messages: async (c) => [...(store.get(c) ?? [])],
-    async create(title) {
-      const c = { id: id(), title, updated_at: new Date().toISOString() };
+    async move(c, project_id) { list = list.map((x) => (x.id === c ? { ...x, project_id } : x)); },
+    async create(title, project_id) {
+      const c = { id: id(), title, updated_at: new Date().toISOString(), project_id };
       list.push(c);
       store.set(c.id, []);
       return c;
@@ -186,15 +373,45 @@ export function demoBackend(): Backend {
       return saved;
     },
     async removeSkill(s) { own = own.filter((x) => x.id !== s); },
-    connections: async () => ({ ready: { google: false, notion: false }, connected: [] }),
+    connections: async () => ({ ready: { google: false, web: false }, connected: [] }),
     connect: async () => { throw new Error("Entegrasyon bağlamak için hesap açın."); },
-    async send(c, content, options, onText, signal) {
+    models: async () => [],
+    projects: async () => projects,
+    async saveProject(p) {
+      const saved = { ...p, id: p.id ?? id() };
+      projects = p.id ? projects.map((x) => (x.id === p.id ? saved : x)) : [...projects, saved];
+      return saved;
+    },
+    async removeProject(p) { projects = projects.filter((x) => x.id !== p); list = list.map((x) => (x.project_id === p ? { ...x, project_id: null } : x)); },
+    projectFiles: async (p) => files.filter((f) => f.project === p),
+    async addFile(f, project) {
+      const row = { id: id(), name: f.name, kind: f.kind, path: f.blob ? URL.createObjectURL(f.blob) : null, project };
+      files.push(row);
+      return row;
+    },
+    async removeFile(f) { files = files.filter((x) => x.id !== f.id); },
+    fileUrl: async (path) => path,
+    memories: async () => memories,
+    async addMemory(content) { const m = { id: id(), content }; memories = [m, ...memories]; return m; },
+    async removeMemory(m) { memories = memories.filter((x) => x.id !== m); },
+    shareToken: async () => null,
+    share: async () => { throw new Error("Sohbet paylaşmak için hesap açın."); },
+    unshare: async () => {},
+    savedImage: async (prompt, ratio) => pictures.get(`${ratio}|${prompt}`) ?? null,
+    async makeImage(prompt, ratio, version, onWait) {
+      const url = URL.createObjectURL(await fetchPicture(pictureUrl(prompt, ratio), onWait));
+      pictures.set(`${ratio}|${prompt}`, { url, version });
+      return url;
+    },
+    async send(c, content, options, { onText, onStatus, onMeta }, signal) {
       const messages = store.get(c) ?? [];
       if (options.regenerate) messages.pop();
-      else messages.push({ id: id(), role: "user", content });
+      else messages.push({ id: id(), role: "user", content, ...(options.files?.length && { meta: { files: files.filter((f) => options.files!.includes(f.id)) } }) });
       const r = reply(messages.at(-1)?.content ?? content, options.skill);
       let full = "";
       used++;
+      onStatus("Düşünüyor");
+      onMeta(r.meta);
       await new Promise((ok) => setTimeout(ok, 700));
       for (const part of r.text.split(/(?<=\s)/)) {
         if (signal.aborted) break;

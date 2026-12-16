@@ -69,6 +69,7 @@ export function applyLook(look: Look, save = true) {
   set("--s1", t.dark ? "#338ced" : "#257de0");
   set("--s2", t.dark ? "#e76624" : "#f47230");
   set("--s3", t.dark ? "#00a888" : "#00b894");
+  for (const [k, dark, light] of [["--k1", "#c9a7f5", "#7a2fb8"], ["--k2", "#a5d6a0", "#1f6f3a"], ["--k3", "#f5b887", "#a04a00"], ["--k4", "#8cc4f8", "#1a5fb4"]]) set(k, t.dark ? dark : light);
   set("--font", FONTS[look.font]);
   root.style.fontSize = { s: "15px", m: "16px", l: "18px" }[look.size];
   root.style.colorScheme = t.dark ? "dark" : "light";

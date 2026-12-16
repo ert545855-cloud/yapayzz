@@ -217,9 +217,9 @@ const WEATHER = new Set("hava durumu havası havalar nasıl olacak yağmur yağa
 async function hava(q: string) {
   const words = keywords(q.replace(/['’]\p{L}+/gu, "")).filter((w) => !WEATHER.has(w));
   if (!words.length) throw new Say("hangi şehir olduğunu yazın, örneğin: Ankara hava durumu");
-  // Yerin konumu Vikipedi maddesinden alınır
+  // Yerin konumu Vikipedi maddesinden alınır (Türkçe maddelerde koordinat çoğunlukla yok)
   const find = async (name: string) => {
-    const j = await (await get(`https://tr.wikipedia.org/w/api.php?${new URLSearchParams({ action: "query", generator: "search", gsrsearch: name, gsrlimit: "5", prop: "coordinates", colimit: "5", format: "json" })}`, { headers: UA })).json();
+    const j = await (await get(`https://en.wikipedia.org/w/api.php?${new URLSearchParams({ action: "query", generator: "search", gsrsearch: name, gsrlimit: "5", prop: "coordinates", colimit: "5", format: "json" })}`, { headers: UA })).json();
     return Object.values<any>(j.query?.pages ?? {}).sort((a, b) => a.index - b.index).find((p) => p.coordinates);
   };
   const place = await find(words.join(" ")) ?? await find(words.map((w) => w.replace(/[dt][ae]$/, "")).join(" "));

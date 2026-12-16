@@ -1,13 +1,17 @@
-import { useState } from "react";
-import type { Profile } from "../lib/backend.ts";
+import { useEffect, useState } from "react";
+import type { Backend, Memory, Profile } from "../lib/backend.ts";
 import { ACCENTS, currentTheme, DEFAULT_LOOK, THEMES, type Look } from "../lib/look.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Mark } from "./Mark.tsx";
+import { canInstall, install, installed, isApple } from "../lib/install.ts";
 
-const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
+const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["memory", "Hafıza", "brain"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
 
 interface Props {
+  backend: Backend;
+  tab?: string;
+  onMemoryOff: (off: boolean) => Promise<void>;
   demo: boolean;
   me: Profile;
   look: Look;
@@ -22,7 +26,7 @@ interface Props {
 }
 
 export function Settings(p: Props) {
-  const [tab, setTab] = useState("look");
+  const [tab, setTab] = useState(p.tab ?? "look");
   const [name, setName] = useState(p.me.name);
   const [about, setAbout] = useState(p.me.settings.about ?? "");
   const [style, setStyle] = useState(p.me.settings.style ?? "");
@@ -79,6 +83,8 @@ export function Settings(p: Props) {
             </form>
           )}
 
+          {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} onOff={p.onMemoryOff} />}
+
           {tab === "data" && <div className="lines">
             <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.used ?? "…"}</b></div>
             <div><span><strong>Sohbetleri indir</strong><small>{p.chats} sohbet, tek dosyada.</small></span><button type="button" className="act" disabled={!p.chats || state === "…"} onClick={() => work(p.onExport, "İndirildi")}><Icon name="download" size={18} />İndir</button></div>
@@ -86,6 +92,7 @@ export function Settings(p: Props) {
           </div>}
 
           {tab === "account" && <div className="lines">
+            {!installed && (canInstall() || isApple) && <div><span><strong>Uygulama olarak yükle</strong><small>{canInstall() ? "Ana ekranda kendi simgesiyle açılır." : "Safari'de Paylaş düğmesine, sonra Ana Ekrana Ekle'ye dokunun."}</small></span>{canInstall() && <button type="button" className="act main" onClick={() => install()}><Icon name="phone" size={18} />Yükle</button>}</div>}
             <div><span><strong>{p.demo ? "Demo modu" : "E-posta"}</strong><small>{p.me.email}</small></span></div>
             <div><span><strong>{p.demo ? "Demodan çık" : "Bu cihazdan çık"}</strong><small>{p.demo ? "Demo verileri silinir." : "Sohbetleriniz hesabınızda kalır."}</small></span><button type="button" className="act" onClick={p.onSignOut}><Icon name="logout" size={18} />Çıkış yap</button></div>
           </div>}
@@ -93,5 +100,25 @@ export function Settings(p: Props) {
         </div>
       </div>
     </Dialog>
+  );
+}
+
+function MemoryTab({ backend, off, onOff }: { backend: Backend; off: boolean; onOff: (off: boolean) => Promise<void> }) {
+  const [list, setList] = useState<Memory[] | null>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const run = async (work: () => Promise<void>) => { setError(""); try { await work(); } catch (e) { setError(e instanceof Error ? e.message : "Tamamlanamadı."); } };
+  useEffect(() => { run(async () => setList(await backend.memories())); }, [backend]);
+  return (
+    <div className="stack">
+      <div className="lines"><div><span><strong>Sohbetler arasında hatırla</strong><small>İşiniz, projeleriniz ve tercihleriniz gibi bilgileri not eder. Sağlık, şifre gibi özel bilgileri kaydetmemesi istenir.</small></span>
+        <button type="button" className="switch-button" role="switch" aria-checked={!off} aria-label="Hafıza" onClick={() => run(() => onOff(!off))}><i className="switch-dot" /></button></div></div>
+      <form className="add-row" onSubmit={(e) => { e.preventDefault(); const v = text.trim(); if (v) run(async () => { const m = await backend.addMemory(v); setList((l) => [m, ...(l ?? [])]); setText(""); }); }}>
+        <input value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder="Hatırlamasını istediğiniz bir şey" aria-label="Hafızaya ekle" /><button className="act main" disabled={!text.trim()}>Ekle</button>
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      {list?.length === 0 && <p className="muted">Henüz kayıtlı bilgi yok.</p>}
+      <ul className="plain-list">{list?.map((m) => <li key={m.id}><span>{m.content}</span><button type="button" className="act bare" aria-label={`Sil: ${m.content}`} onClick={() => run(async () => { await backend.removeMemory(m.id); setList((l) => l!.filter((x) => x.id !== m.id)); })}><Icon name="trash" size={18} /></button></li>)}</ul>
+    </div>
   );
 }

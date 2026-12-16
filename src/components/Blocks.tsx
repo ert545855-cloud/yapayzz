@@ -2,10 +2,24 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { parseChart, parseMail, parseSkill, parseSlides, parseTable, toNumber, saveCsv, saveDocx, savePptx, type Chart } from "../lib/blocks.ts";
+import type { Ratio } from "../lib/film.ts";
+import { CodeBlock } from "./Code.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { ImageBlock, VideoBlock } from "./Media.tsx";
 
-/** live: yanıt hâlâ yazılıyor, dosya düğmeleri kapalı. */
-export const BlockContext = createContext<{ live: boolean; addSkill?: (s: { name: string; description: string; instructions: string }) => Promise<void> }>({ live: false });
+export interface BlockTools {
+  /** Yanıt hâlâ yazılıyor, dosya düğmeleri kapalı. */
+  live: boolean;
+  /** Yanıt az önce geldi: görseller kendiliğinden çizilir. */
+  fresh?: boolean;
+  addSkill?: (s: { name: string; description: string; instructions: string }) => Promise<void>;
+  ask?: (text: string) => void;
+  images?: {
+    saved(prompt: string, ratio: Ratio): Promise<{ url: string; version: number } | null>;
+    make(prompt: string, ratio: Ratio, version: number, onWait: (seconds: number) => void): Promise<string>;
+  };
+}
+export const BlockContext = createContext<BlockTools>({ live: false });
 
 export function CopyButton({ text, label = "Kopyala", bare }: { text: () => string; label?: string; bare?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -36,7 +50,7 @@ function Download({ label, run }: { label: string; run: () => Promise<void> | vo
   );
 }
 
-function Card({ icon, title, actions, children }: { icon: IconName; title: string; actions: ReactNode; children: ReactNode }) {
+export function Card({ icon, title, actions, children }: { icon: IconName; title: string; actions: ReactNode; children: ReactNode }) {
   return (
     <section className="card">
       <header><Icon name={icon} size={18} /><strong>{title}</strong></header>
@@ -193,7 +207,7 @@ function SkillBlock({ text }: { text: string }) {
   const [state, setState] = useState("");
   return (
     <Card icon="spark" title={s.name || "Yeni beceri"} actions={<>
-      <button type="button" className="act main" disabled={live || !s.name || !s.instructions || state === "ok"} onClick={async () => {
+      <button type="button" className="act main" disabled={live || !addSkill || !s.name || !s.instructions || state === "ok"} onClick={async () => {
         try { await addSkill?.(s); setState("ok"); } catch (e) { setState(e instanceof Error ? e.message : "Eklenemedi"); }
       }}><Icon name={state === "ok" ? "check" : "plus"} size={18} />{state === "ok" ? "Becerilerime eklendi" : "Becerilerime ekle"}</button>
       <CopyButton text={() => text} />
@@ -203,14 +217,16 @@ function SkillBlock({ text }: { text: string }) {
   );
 }
 
-export function Block({ lang, text, children }: { lang: string; text: string; children: ReactNode }) {
+export function Block({ lang, text }: { lang: string; text: string }) {
   switch (lang) {
     case "grafik": return <ChartBlock text={text} />;
     case "tablo": return <TableBlock text={text} />;
     case "sunum": return <SlidesBlock text={text} />;
     case "belge": return <DocBlock text={text} />;
     case "eposta": case "e-posta": return <MailBlock text={text} />;
+    case "gorsel": case "görsel": return <ImageBlock text={text} />;
+    case "video": return <VideoBlock text={text} />;
     case "beceri": return <SkillBlock text={text} />;
   }
-  return <div className="code"><header><span>{lang || "Metin"}</span><CopyButton text={() => text} /></header><pre>{children}</pre></div>;
+  return <CodeBlock lang={lang} text={text} />;
 }

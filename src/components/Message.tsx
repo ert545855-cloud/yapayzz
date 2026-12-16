@@ -1,35 +1,76 @@
-import { memo, isValidElement, type ReactNode } from "react";
+import { isValidElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Meta } from "../lib/backend.ts";
+import type { FileRef, Meta } from "../lib/backend.ts";
+import { canSpeak, hush, speak } from "../lib/voice.ts";
 import { Block, CopyButton } from "./Blocks.tsx";
 import { Icon } from "./Icon.tsx";
+import { FileContext } from "./FileContext.ts";
 
 const components = {
   pre: ({ children }: { children?: ReactNode }) => {
     const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : {};
-    const lang = code.className?.match(/language-(\S+)/)?.[1]?.toLowerCase() ?? "";
-    return <Block lang={lang} text={String(code.children ?? "").trimEnd()}>{children}</Block>;
+    const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
+    return <Block lang={lang.toLowerCase()} text={String(code.children ?? "").trimEnd()} />;
   },
   a: ({ href, children }: { href?: string; children?: ReactNode }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
   table: ({ children }: { children?: ReactNode }) => <div className="table-wrap"><table>{children}</table></div>,
   img: ({ alt }: { alt?: string }) => <span>{alt}</span>, // dış resim yüklenmez
 };
+const Text = memo(({ children }: { children: string }) => <Markdown remarkPlugins={[remarkGfm]} components={components}>{children}</Markdown>);
 
-interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void }
+export function FileChip({ file }: { file: FileRef }) {
+  const open = useContext(FileContext);
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let on = true;
+    if (file.kind === "image" && file.path) open(file.path).then((u) => { if (on) setUrl(u); }).catch(() => {});
+    return () => { on = false; };
+  }, [file.id]); // eslint-disable-line
+  if (url) return <a className="thumb" href={url} target="_blank" rel="noopener noreferrer"><img src={url} alt={file.name} /></a>;
+  return <span className="file"><Icon name={file.kind === "image" ? "image" : "doc"} size={18} /><span>{file.name}</span></span>;
+}
 
-export const Message = memo(function Message({ role, content, meta, live, onAgain }: Props) {
-  if (role === "user") return <div className="msg-user"><span className="sr-only">Siz: </span>{content}</div>;
+function Speak({ text }: { text: string }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => () => { if (on) hush(); }, [on]);
+  return (
+    <button type="button" className="act bare" aria-pressed={on} aria-label={on ? "Okumayı durdur" : "Sesli oku"} title={on ? "Okumayı durdur" : "Sesli oku"}
+      onClick={() => { if (on) { hush(); setOn(false); } else { setOn(true); speak(text, () => setOn(false)); } }}><Icon name={on ? "stop" : "speaker"} size={18} /></button>
+  );
+}
+
+interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void }
+
+export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory }: Props) {
+  if (role === "user") {
+    return (
+      <div className="from-user">
+        {meta?.files && <div className="files">{meta.files.map((f) => <FileChip key={f.id} file={f} />)}</div>}
+        <div className="msg-user"><span className="sr-only">Siz: </span>{content}</div>
+      </div>
+    );
+  }
   return (
     <article className="msg-assistant">
       <span className="sr-only">Consilia: </span>
-      <div className="prose"><Markdown remarkPlugins={[remarkGfm]} components={components}>{content}</Markdown></div>
+      {meta?.council && (
+        <div className="council">
+          <p><Icon name="council" size={18} />{meta.council.length} danışmanın görüşü</p>
+          {meta.council.map((o) => <details key={o.model}><summary>{o.model}<Icon name="chevron" size={18} /></summary><div className="prose"><Text>{o.text}</Text></div></details>)}
+        </div>
+      )}
+      <div className="prose"><Text>{content}</Text></div>
+      {!live && meta?.cut && onMore && <p className="more"><button type="button" className="act" onClick={onMore}>Kaldığı yerden devam et</button></p>}
       {!live && (
         <div className="msg-foot">
           <CopyButton bare text={() => content} label="Yanıtı kopyala" />
+          {canSpeak && <Speak text={content} />}
           {onAgain && <button type="button" className="act bare" onClick={onAgain} aria-label="Yeniden yanıtla" title="Yeniden yanıtla"><Icon name="refresh" size={18} /></button>}
           {meta?.skill && <span className="used"><Icon name="spark" size={16} />{meta.skill}</span>}
           {meta?.sources?.map((s) => <span key={s.id} className={s.ok ? "used" : "used off"}><Icon name={s.ok ? "check" : "close"} size={16} />{s.name}{!s.ok && `: ${s.note}`}</span>)}
+          {meta?.memory && <button type="button" className="used" onClick={onMemory}><Icon name="brain" size={16} />Hafızaya eklendi</button>}
+          {meta?.model && <span className="used">{meta.model}</span>}
         </div>
       )}
     </article>
