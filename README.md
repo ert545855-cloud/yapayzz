@@ -30,7 +30,7 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 | --- | --- | --- |
 | `MODEL_HIZLI` | "Hızlı" modelleri, virgülle en fazla 3 | Gemma 4, GLM 5.3, Nemotron VL (ücretsiz) |
 | `MODEL_DERIN` | "Derin" modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
-| `MODEL_KOD` | Kod ve uygulama modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
+| `MODEL_KOD`, `MODEL_KOD_DERIN` | Kod ve uygulama modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
 | `MODEL_FOTO` | Fotoğraf okuyan modeller | Gemma 4, Nemotron VL (ücretsiz) |
 | `MODEL_KURUL` | Danışma kurulunun üyeleri | Gemma 4, Nemotron 3 Ultra, GLM 5.3 |
 | `EK_MODELLER` | Menüde seçilebilecek ek modeller: `GPT=openai/...,Claude=anthropic/...`. Bakiye harcar | Yok |

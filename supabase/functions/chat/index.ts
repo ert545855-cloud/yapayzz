@@ -33,7 +33,8 @@ const list = (k: string, fallback: string[]) => {
 };
 const MODELS = {
   hizli: list("MODEL_HIZLI", [GEMMA, GLM, VL]),
-  derin: list("MODEL_DERIN", [GLM, ULTRA, VL]),
+  derin: list("MODEL_DERIN", [ULTRA, VL, GLM]), // düşüncesini paylaşan modeller önde
+  kodDerin: list("MODEL_KOD_DERIN", [VL, ULTRA, GLM]),
   kod: list("MODEL_KOD", [GLM, ULTRA, VL]),
   foto: list("MODEL_FOTO", [GEMMA, VL, SMALL]),
   kurul: list("MODEL_KURUL", [GEMMA, ULTRA, GLM]),
@@ -384,7 +385,7 @@ Deno.serve(async (req) => {
 
       // 6. Model
       const chosen = CHOICES.find((c) => c.id === input?.model)?.slug;
-      const base = pictures.size ? MODELS.foto : coding ? MODELS.kod : thinking || mode !== "hizli" ? MODELS.derin : MODELS.hizli;
+      const base = pictures.size ? MODELS.foto : coding ? (thinking ? MODELS.kodDerin : MODELS.kod) : thinking || mode !== "hizli" ? MODELS.derin : MODELS.hizli;
       const max = coding ? 24_000 : thinking ? 14_000 : 9_000;
       if (mode === "kurul") {
         const members = pictures.size ? MODELS.foto : MODELS.kurul;
