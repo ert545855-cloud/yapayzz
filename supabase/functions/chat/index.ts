@@ -156,7 +156,7 @@ async function askModel({ key, models, messages, max, signal, quick, onThink }: 
       console.error("model yanıt vermedi", failure.status, failure.source || "unknown");
       if (failure.daily) {
         freeReset = failure.resetAt;
-        freeUntil = failure.resetAt > Date.now() ? Math.min(failure.resetAt, Date.now() + 172_800_000) : Date.now() + 60_000;
+        freeUntil = failure.resetAt > Date.now() ? Math.min(failure.resetAt, Date.now() + 60_000) : Date.now() + 60_000;
       }
       return failure;
     }
