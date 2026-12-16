@@ -15,6 +15,7 @@ const CORS = {
 };
 const MAX_CHARS = 12000;
 const HISTORY = 20;
+const DEADLINE = 135_000; // ücretsiz Supabase planında bir istek en çok 150 saniye sürer
 const FILE_BUDGET = 60_000; // modele giden toplam dosya metni (karakter)
 
 const env = (k: string) => Deno.env.get(k) ?? "";
@@ -30,8 +31,8 @@ const list = (k: string, fallback: string[]) => {
   return (own.length ? own : fallback).slice(0, 3);
 };
 const MODELS = {
-  hizli: list("MODEL_HIZLI", [GEMMA, VL, ULTRA]),
-  derin: list("MODEL_DERIN", [ULTRA, GLM, VL]),
+  hizli: list("MODEL_HIZLI", [GEMMA, GLM, VL]),
+  derin: list("MODEL_DERIN", [GLM, ULTRA, VL]),
   kod: list("MODEL_KOD", [GLM, ULTRA, VL]),
   foto: list("MODEL_FOTO", [GEMMA, VL, SMALL]),
   kurul: list("MODEL_KURUL", [GEMMA, ULTRA, GLM]),
@@ -90,17 +91,17 @@ async function aiStatus(): Promise<string> {
 }
 
 type Chunk = { text?: string; model?: string; cut?: boolean };
-interface Ask { key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal }
+interface Ask { key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal; quick?: boolean }
 
-/** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 50 saniye sessizlik hata sayılır. */
-async function askModel({ key, models, messages, max, signal }: Ask) {
+/** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 40 saniye sessizlik hata sayılır. */
+async function askModel({ key, models, messages, max, signal, quick }: Ask) {
   const slow = new AbortController();
-  const timer = setTimeout(() => slow.abort(), 50_000);
+  let timer = setTimeout(() => slow.abort(), 40_000);
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
-      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages }),
+      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, ...(quick && { reasoning: { effort: "low" } }) }),
       signal: AbortSignal.any([signal, slow.signal]),
     });
     if (!res.ok || !res.body) {
@@ -112,6 +113,8 @@ async function askModel({ key, models, messages, max, signal }: Ask) {
     while (true) {
       const { done, value } = await chunks.next();
       if (done) break;
+      clearTimeout(timer); // model düşünüyor, süre yeniden başlar
+      timer = setTimeout(() => slow.abort(), 40_000);
       head.push(value);
       if (value.text) return { status: 200, chunks: join(head, chunks) };
     }
@@ -129,7 +132,7 @@ async function* join(head: Chunk[], rest: AsyncGenerator<Chunk>) {
 }
 async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Chunk> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "", named = false;
+  let buffer = "", named = false, beat = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -149,6 +152,7 @@ async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Ch
           yield { model: j.model };
         }
         const c = j.choices?.[0];
+        if (c?.delta?.reasoning && Date.now() - beat > 2000) { beat = Date.now(); yield {}; }
         if (c?.delta?.content) yield { text: c.delta.content };
         if (c?.finish_reason === "length") yield { cut: true };
       }
@@ -220,10 +224,11 @@ Deno.serve(async (req) => {
   // 2. Girdi
   const input = await req.json().catch(() => null);
   const modern = input?.v === 2; // eski sürüm açık kalmış sekmeler düz metin bekler
-  const again = input?.regenerate === true; // son yanıtı yeniden yaz
+  const extend = input?.extend === true; // yarım kalan yanıtı sürdür
+  const again = extend || input?.regenerate === true; // son yanıtı yeniden yaz
   let content = typeof input?.content === "string" ? input.content.trim() : "";
   const conversationId = input?.conversation_id;
-  const mode: "hizli" | "derin" | "kurul" = ["derin", "kurul"].includes(input?.mode) ? input.mode : "hizli";
+  const mode: "hizli" | "derin" | "kurul" = input?.extend === true ? "hizli" : ["derin", "kurul"].includes(input?.mode) ? input.mode : "hizli";
   const strings = (v: unknown, n: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, n) : []);
   const wanted = strings(input?.sources, 5);
   let fileIds = strings(input?.files, 6).filter((x) => /^[0-9a-f-]{36}$/i.test(x));
@@ -244,12 +249,15 @@ Deno.serve(async (req) => {
   const idsOf = (m: Row) => (m.meta?.files ?? []).map((f) => f.id);
   let past = ((rows ?? []) as Row[]).reverse();
   let stale: string[] = []; // yeniden yanıtta silinecek eski yanıt
+  let partial = ""; // sürdürülecek yanıt
   if (again) {
     const last = past.findLastIndex((m) => m.role === "user");
     if (last < 0) return fail(400, "Yeniden yanıtlanacak soru yok.");
     content = past[last].content;
     fileIds = idsOf(past[last]);
     stale = past.slice(last + 1).map((m) => m.id);
+    if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : "";
+    if (extend && !partial) return fail(400, "Sürdürülecek yanıt yok.");
     past = past.slice(0, last);
   }
 
@@ -263,9 +271,10 @@ Deno.serve(async (req) => {
 
   const encoder = new TextEncoder();
   const stop = new AbortController();
+  const late = AbortSignal.timeout(DEADLINE);
 
   async function work(send: (event: Record<string, unknown>) => void) {
-    let answer = "", asked = false, done = false;
+    let answer = partial, asked = false, done = false;
     const meta: Record<string, unknown> = {};
     const giveUp = async (message: string) => {
       await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
@@ -348,6 +357,13 @@ Deno.serve(async (req) => {
         { role: "user", content: withPictures(content, fileIds) },
       ];
 
+      if (partial) {
+        const inCode = (partial.match(/^```/gm) ?? []).length % 2 === 1;
+        messages.push({ role: "assistant", content: partial }, {
+          role: "user", content: `Yanıtın uzunluk sınırına takılıp yarıda kaldı. Tam kaldığın karakterden devam et: baştan alma, özür dileme, hiçbir satırı tekrarlama.${inCode ? " Şu an açık bir kod bloğunun içindesin; yeni kod bloğu açma, doğrudan kodun devamını yaz ve sonunda bloğu kapat." : ""}`,
+        });
+      }
+
       // 6. Model
       const chosen = CHOICES.find((c) => c.id === input?.model)?.slug;
       const base = pictures.size ? MODELS.foto : coding ? MODELS.kod : mode === "hizli" ? MODELS.hizli : MODELS.derin;
@@ -357,7 +373,7 @@ Deno.serve(async (req) => {
         let ready = 0;
         send({ s: `Kurul düşünüyor, 0/${members.length}` });
         const opinions = (await Promise.all(members.map(async (m) => {
-          const text = await whole({ key, models: [m], messages, max: 4000, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(75_000)]) }).catch(() => "");
+          const text = await whole({ key, models: [m], messages, max: 4000, quick: true, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]) }).catch(() => "");
           send({ s: `Kurul düşünüyor, ${++ready}/${members.length}` });
           return { model: nameOf(m), text };
         }))).filter((o) => o.text);
@@ -375,7 +391,7 @@ Deno.serve(async (req) => {
         send({ m: meta });
         send({ s: coding ? "Kod yazılıyor" : "Düşünüyor" });
       }
-      const result = await askTwice({ key, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, signal: stop.signal });
+      const result = await askTwice({ key, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: coding || mode !== "derin", signal: AbortSignal.any([stop.signal, late]) });
       if (!result.chunks) {
         return await giveUp(result.status === 429 ? "Yapay zeka şu an çok yoğun. Birkaç dakika sonra yeniden deneyin."
           : result.status === 402 ? "Yapay zeka hesabının bakiyesi bitti. Site yöneticisinin bakiye yüklemesi gerekiyor."
@@ -395,14 +411,16 @@ Deno.serve(async (req) => {
       // 7. Akıt
       const filter = memoryFilter();
       const out = (text: string) => { if (text) { answer += text; send({ d: text }); } };
+      let first = Boolean(partial);
       for await (const c of result.chunks) {
+        if (first && c.text) { first = false; c.text = c.text.replace(/^\s*```[a-z]*\n/i, ""); }
         if (c.model) meta.model = nameOf(c.model);
         if (c.cut) meta.cut = true;
         if (c.text) out(filter.push(c.text));
       }
       out(filter.push("", true));
       const known = new Set((memories ?? []).map((m) => m.content.toLocaleLowerCase("tr")));
-      const fresh = remember ? [...new Set(filter.found)].filter((x) => x && x.length <= 300 && !known.has(x.toLocaleLowerCase("tr"))).slice(0, 2) : [];
+      const fresh = remember && !partial ? [...new Set(filter.found)].filter((x) => x && x.length <= 300 && !known.has(x.toLocaleLowerCase("tr"))).slice(0, 2) : [];
       if (fresh.length) {
         const { error } = await admin.from("memories").insert(fresh.map((x) => ({ user_id: userId, content: x })));
         if (!error) meta.memory = fresh;
@@ -411,14 +429,17 @@ Deno.serve(async (req) => {
       if (!answer.trim()) return await giveUp("Boş yanıt geldi. Yeniden deneyin.");
       send({ m: meta });
     } catch (e) {
-      if (!stop.signal.aborted) {
+      if (late.aborted && asked) {
+        meta.cut = true;
+        send({ m: meta });
+      } else if (!stop.signal.aborted) {
         console.error("sohbet hatası", e instanceof Error ? e.message : e);
-        if (asked || answer) send({ e: "Yanıt yarıda kesildi. Yeniden deneyebilirsiniz." });
+        if (asked) send({ e: "Yanıt yarıda kesildi. Yeniden deneyebilirsiniz." });
         else await giveUp("Bir sorun oluştu. Biraz sonra yeniden deneyin.");
       }
     } finally {
       // Kullanıcı durdursa da yazılan kısım kaydedilir
-      if (answer.trim()) {
+      if (asked && answer.trim()) {
         if (!done) meta.cut = true;
         const { error } = await admin.from("messages").insert({ conversation_id: conversationId, role: "assistant", content: answer.trimEnd(), meta });
         if (error) console.error("yanıt kaydedilemedi", error.message);

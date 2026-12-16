@@ -9,7 +9,7 @@ class Say extends Error {} // kullanıcıya gösterilebilecek hata
 
 const STOP = new Set("acaba ama ancak bana ben beni benim bir biraz bu bunu çok da daha de diye en gibi göre hangi hani her için ile ise kadar ki kim mi mı mu mü nasıl ne neden neler nerede niye o olan olarak onu sana şey şu şunu tüm var ve veya ya yok bak bul göster getir listele özetle oku yaz söyle ver hakkında ilgili gmail notion mail maillerim mailleri e-posta takvim takvimim not notlarım notlarımda notlar sayfa vikipedi haber haberler haberleri son güncel internette internetten web ara araştır drive dosya dosyalarım github repo todoist görev görevlerim airtable linear bugün yarın".split(" "));
 export function keywords(q: string) {
-  return [...new Set(q.toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)))].slice(0, 5);
+  return [...new Set(q.replace(/https?:\/\/\S+/g, " ").toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)))].slice(0, 5);
 }
 const get = async (url: string, init: RequestInit = {}) => {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(9000) });
@@ -185,6 +185,7 @@ async function doviz() {
   return `TCMB gösterge kurları, ${date} (https://www.tcmb.gov.tr)\n` + rows.map((r) => `- ${r[2]} ${r[1]}: alış ${r[3]} TL, satış ${r[4]} TL`).join("\n");
 }
 
+const xml = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 async function web(q: string, topic = "general") {
   const key = (Deno.env.get("TAVILY_API_KEY") ?? "").trim();
   if (!key) throw new Say("internet araması henüz kurulmadı");
@@ -195,24 +196,35 @@ async function web(q: string, topic = "general") {
   return (j.results ?? []).map((x: any) => `## ${x.title} (${x.url})${x.published_date ? `, ${x.published_date}` : ""}\n${(x.content ?? "").slice(0, 1000)}`).join("\n\n") || "Sonuç yok.";
 }
 
+// Haber sitelerinin herkese açık akışları. Yalnızca başlık ve bağlantı alınır.
+const FEEDS = ["https://www.trthaber.com/sondakika.rss", "https://www.trthaber.com/ekonomi.rss", "https://www.aa.com.tr/tr/rss/default?cat=guncel", "https://feeds.bbci.co.uk/turkce/rss.xml", "https://webrazzi.com/feed/"];
 async function haber(q: string) {
   if (Deno.env.get("TAVILY_API_KEY")) return web(q, "news");
   const words = keywords(q);
-  const query = `${words.join(" ") || "Türkiye"} sourcelang:turkish`;
-  const res = await get(`https://api.gdeltproject.org/api/v2/doc/doc?${new URLSearchParams({ query, mode: "artlist", maxrecords: "12", format: "json", timespan: "7d", sort: "hybridrel" })}`, { headers: UA });
-  const j = JSON.parse(await res.text());
-  return (j.articles ?? []).map((a: any) =>
-    `- ${a.title} (${a.url}), ${a.domain}, ${a.seendate?.replace(/(\d{4})(\d\d)(\d\d).*/, "$3.$2.$1")}`).join("\n") || "Son 7 günde eşleşen haber yok.";
+  const items = (await Promise.all(FEEDS.map(async (feed) => {
+    const text = await get(feed, { headers: UA }).then((r) => r.text()).catch((e) => { console.error("akış", e.message); return ""; });
+    const tag = (e: string, t: string) => xml((e.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`))?.[1] ?? "").replace(/<!\[CDATA\[|\]\]>/g, ""));
+    return text.split(/<item[\s>]/).slice(1).map((e) => ({ title: tag(e, "title"), link: tag(e, "link"), at: Date.parse(tag(e, "pubDate")) || 0, about: tag(e, "description").slice(0, 160) }));
+  }))).flat().filter((x) => x.title && x.link.startsWith("http"));
+  if (!items.length) throw new Error("akışlar okunamadı");
+  const score = (x: { title: string; about: string }) => words.filter((w) => `${x.title} ${x.about}`.toLocaleLowerCase("tr").includes(w)).length;
+  const hits = words.length ? items.filter(score) : [];
+  const pick = [...new Map((hits.length ? hits : items).sort((a, b) => (hits.length ? score(b) - score(a) : 0) || b.at - a.at).map((x) => [x.title, x])).values()].slice(0, 12);
+  return (words.length && !hits.length ? "Bu konuda eşleşen haber yok, son başlıklar:\n" : "") + pick.map((x) => `- ${x.title} (${x.link})${x.at ? `, ${day(x.at)}` : ""}`).join("\n");
 }
 
 const WEATHER = new Set("hava durumu havası havalar nasıl olacak yağmur yağacak yağmurlu kar sıcaklık sıcak soğuk derece kaç hafta sonu haftaya gün günlük şemsiye giymeliyim saat akşam sabah".split(" "));
 async function hava(q: string) {
   const words = keywords(q.replace(/['’]\p{L}+/gu, "")).filter((w) => !WEATHER.has(w));
   if (!words.length) throw new Say("hangi şehir olduğunu yazın, örneğin: Ankara hava durumu");
-  const find = async (name: string) => (await (await get(`https://nominatim.openstreetmap.org/search?${new URLSearchParams({ q: name, format: "json", limit: "1", "accept-language": "tr" })}`, { headers: UA })).json())[0];
+  // Yerin konumu Vikipedi maddesinden alınır
+  const find = async (name: string) => {
+    const j = await (await get(`https://tr.wikipedia.org/w/api.php?${new URLSearchParams({ action: "query", generator: "search", gsrsearch: name, gsrlimit: "5", prop: "coordinates", colimit: "5", format: "json" })}`, { headers: UA })).json();
+    return Object.values<any>(j.query?.pages ?? {}).sort((a, b) => a.index - b.index).find((p) => p.coordinates);
+  };
   const place = await find(words.join(" ")) ?? await find(words.map((w) => w.replace(/[dt][ae]$/, "")).join(" "));
   if (!place) throw new Say("bu yer bulunamadı, şehir adını yazın");
-  const j = await (await get(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${Number(place.lat).toFixed(3)}&lon=${Number(place.lon).toFixed(3)}`, { headers: UA })).json();
+  const j = await (await get(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${place.coordinates[0].lat.toFixed(3)}&lon=${place.coordinates[0].lon.toFixed(3)}`, { headers: UA })).json();
   const series = j.properties.timeseries as any[];
   const days = new Map<string, { t: number[]; wind: number[]; rain: number; sky: string }>();
   for (const x of series) {
@@ -226,9 +238,9 @@ async function hava(q: string) {
     days.set(key, d);
   }
   const now = series[0].data.instant.details;
-  return `${place.display_name}\nŞu an: ${now.air_temperature}°C, nem %${Math.round(now.relative_humidity)}, rüzgâr ${Math.round(now.wind_speed * 3.6)} km/s\n` +
+  return `${place.title}\nŞu an: ${now.air_temperature}°C, nem %${Math.round(now.relative_humidity)}, rüzgâr ${Math.round(now.wind_speed * 3.6)} km/s\n` +
     [...days].slice(0, 6).map(([k, d]) => `- ${k}: ${Math.round(Math.min(...d.t))} ile ${Math.round(Math.max(...d.t))}°C, gökyüzü ${d.sky}, yağış ${d.rain.toFixed(1)} mm, rüzgâr en çok ${Math.round(Math.max(...d.wind) * 3.6)} km/s`).join("\n") +
-    "\nKaynak: MET Norway (https://www.met.no), © OpenStreetMap";
+    "\nKaynak: MET Norway (https://www.met.no)";
 }
 
 async function kripto() {
@@ -238,7 +250,6 @@ async function kripto() {
     .map(([id, name]) => `- ${name}: ${j[id].usd} USD, ${j[id].try} TL, 24 saat %${j[id].usd_24h_change?.toFixed(1)}`).join("\n");
 }
 
-const xml = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 async function makale(q: string) {
   const words = keywords(q);
   const text = await (await get(`https://export.arxiv.org/api/query?${new URLSearchParams({ search_query: words.map((w) => `all:${w}`).join(" AND "), max_results: "6", sortBy: "relevance" })}`, { headers: UA })).text();
