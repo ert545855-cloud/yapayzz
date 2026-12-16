@@ -1,7 +1,8 @@
-// Entegrasyon bağlantıları: Google (Gmail ve Takvim, yalnızca okuma) ve Notion.
+// Entegrasyon bağlantıları: Google (Gmail, Takvim, Drive) ve anahtarla bağlananlar (providers.ts). Hepsi yalnızca okur.
 // Google için iki gizli ayar gerekir: GOOGLE_CLIENT_ID ve GOOGLE_CLIENT_SECRET. Ayrıntı README'de.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { PROVIDERS } from "../_shared/providers.ts";
 import { b64, seal, unseal } from "../_shared/vault.ts";
 
 const CORS = {
@@ -11,7 +12,7 @@ const CORS = {
 };
 const env = (k: string) => (Deno.env.get(k) ?? "").trim();
 const APP = (env("APP_URL") || "https://consilia.onrender.com").replace(/\/$/, "") + "/";
-const SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.readonly"];
+const SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/drive.readonly"];
 const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false, autoRefreshToken: false } });
 const reply = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -40,7 +41,7 @@ Deno.serve(async (req) => {
     switch (input.action) {
       case "status": {
         const { data } = await admin.from("connections").select("provider, account").eq("user_id", user);
-        return reply({ ready: { google, notion: true }, connected: data ?? [] });
+        return reply({ ready: { google, web: Boolean(env("TAVILY_API_KEY")), notion: true }, connected: data ?? [] });
       }
 
       case "google_start": {
@@ -74,31 +75,33 @@ Deno.serve(async (req) => {
           console.error("google jeton vermedi", res.status, t.error);
           return fail(502, "Google bağlantısı tamamlanamadı. Yeniden deneyin.");
         }
-        if (SCOPES.some((s) => !String(t.scope).split(" ").includes(s))) {
-          return fail(400, "Gmail ve Takvim için okuma izninin ikisini de işaretlemeniz gerekiyor. Yeniden bağlanın.");
-        }
-        const me = await (await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
-          headers: { Authorization: `Bearer ${t.access_token}` }, signal: wait(),
-        })).json();
+        // Kullanıcı bazı izinleri kapatabilir; verilmeyen kaynak okunurken söylenir
+        const granted = SCOPES.filter((s) => String(t.scope).split(" ").includes(s));
+        if (!granted.length) return fail(400, "Google hiçbir okuma izni vermedi. Yeniden bağlanıp izin kutularını işaretleyin.");
+        const me = granted.includes(SCOPES[0])
+          ? await (await fetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+            headers: { Authorization: `Bearer ${t.access_token}` }, signal: wait(),
+          })).json()
+          : {};
         await store(user, "google", me.emailAddress ?? "Google hesabı", { refresh: t.refresh_token, access: t.access_token, expires: Date.now() + t.expires_in * 1000 });
         return reply({ ok: true });
       }
 
-      case "notion_connect": {
+      case "notion_connect": // eski sürüm
+      case "token_connect": {
+        const id = input.action === "notion_connect" ? "notion" : String(input.provider ?? "");
+        const provider = Object.hasOwn(PROVIDERS, id) ? PROVIDERS[id] : null;
+        if (!provider) return fail(400, "Bilinmeyen eklenti.");
         const key = String(input.token ?? "").trim();
-        if (!/^(ntn_|secret_)[A-Za-z0-9_-]{20,200}$/.test(key)) return fail(400, "Bu bir Notion anahtarına benzemiyor. Anahtar ntn_ ile başlar.");
-        const res = await fetch("https://api.notion.com/v1/users/me", {
-          headers: { Authorization: `Bearer ${key}`, "Notion-Version": "2022-06-28" }, signal: wait(),
-        });
-        if (res.status === 401) return fail(400, "Notion bu anahtarı kabul etmedi. Yeniden kopyalayıp deneyin.");
-        if (!res.ok) return fail(502, "Notion şu an yanıt vermiyor. Biraz sonra deneyin.");
-        const me = await res.json();
-        await store(user, "notion", me.bot?.workspace_name ?? me.name ?? "Notion", { token: key });
+        if (!provider.shape.test(key)) return fail(400, `Bu bir ${provider.name} anahtarına benzemiyor. Anahtarı baştan sona kopyaladığınızı kontrol edin.`);
+        const account = await provider.check(key, wait());
+        if (account === null) return fail(400, `${provider.name} bu anahtarı kabul etmedi. Yeniden kopyalayıp deneyin.`);
+        await store(user, id, account, { token: key });
         return reply({ ok: true });
       }
 
       case "disconnect": {
-        const provider = input.provider === "notion" ? "notion" : "google";
+        const provider = String(input.provider ?? "");
         const { data } = await admin.from("connections").delete().eq("user_id", user).eq("provider", provider).select("secret").maybeSingle();
         if (data && provider === "google") {
           // Google tarafındaki izni de kaldır
