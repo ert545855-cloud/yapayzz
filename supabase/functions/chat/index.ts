@@ -264,7 +264,7 @@ async function askTwice(ask: Ask): Promise<AskResult> {
   const primary = await askOpenRouter(ask);
   if (primary.chunks || ask.signal.aborted || !ask.independent || !backupReady() || backupUntil > Date.now()) return primary;
   if (![0, 408, 429, 500, 502, 503, 504].includes(primary.status)) return primary;
-  if (ask.messages.some((m) => typeof (m as {content?: unknown}).content !== "string")) return primary;
+  if (ask.messages.some((m) => typeof (m as {content?: unknown}).content !== "string" || /<(?:kaynak|dosya)\b/i.test(String((m as {content?: unknown}).content)))) return primary;
   try {
     const model = env("GROQ_MODEL").trim();
     const signal = AbortSignal.any([ask.signal, AbortSignal.timeout(45_000)]);
@@ -582,7 +582,7 @@ Deno.serve(async (req) => {
         if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
         if (thought.length < 12_000) { thought += t; send({ t }); }
       } : undefined;
-      const ask = () => askTwice({ key, independent: !chosen && mode !== "kurul" && !pictures.size, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      const ask = () => askTwice({ key, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
       let result = await ask();
       if (result.chunks && canSearch) {
         const first = await searchFirst(result.chunks);

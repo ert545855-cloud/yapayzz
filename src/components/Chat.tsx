@@ -274,7 +274,10 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       if (!controller.signal.aborted) failure = say(e);
       if (answer) meta = { ...meta, cut: true };
     }
-    if (!controller.signal.aborted) setMetrics((m) => [...m, { ms: Math.round(performance.now() - startedAt), ok: Boolean(answer) && !failure, kind: failure.includes("kota") ? "quota" : failure ? "error" : answer ? "ok" : "empty" }].slice(-100));
+    if (!controller.signal.aborted) {
+      const metric: SessionMetric = { ms: Math.round(performance.now() - startedAt), ok: Boolean(answer) && !failure, kind: failure.includes("kota") ? "quota" : failure ? "error" : answer ? "ok" : "empty" };
+      setMetrics((m) => [...m, metric].slice(-100));
+    }
     if (ticket === request.current) {
       setLive(null);
       if (answer) {
@@ -428,7 +431,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
               }} />
             </div>
           )}
-          {view === "studio" && <div className="scroller"><Studio backend={backend} scope={backend.demo ? "demo" : me.email || me.name} onUse={trySkill} /></div>}
+          {view === "studio" && <div className="scroller"><Studio backend={backend} scope={backend.demo ? "demo" : me.email} onUse={trySkill} /></div>}
           {view === "health" && plan?.admin && <div className="scroller"><StudioHealth backend={backend} plan={plan} metrics={metrics} onRefresh={loadPlan} /></div>}
           {view === "learn" && <div className="scroller"><Learn backend={backend} /></div>}
           {view === "plans" && <div className="scroller"><Plans backend={backend} plan={plan} onChange={loadPlan} /></div>}

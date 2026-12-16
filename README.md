@@ -10,9 +10,9 @@ Karar vermeden önce danışılan yapay zeka asistanı. Yapay zeka OpenRouter ü
 - **Eklentiler:** Gmail, Takvim, Drive, Notion, GitHub, Todoist, Airtable, Linear, haberler, hava durumu, döviz, kripto, Vikipedi, arXiv, Stack Overflow. Hepsi yalnızca okur.
 
 ## Consilia 2.0 çalışma alanı (geliştirme dalı)
-- Studio: doğrudan görsel üretimi, bu cihazdaki galeri indeksi, yerel görsel filtreleri, grafik düzenleyici, sandbox HTML önizleme ve mevcut belge/video/müzik araçlarına erişim.
+- Studio: doğrudan görsel üretimi, bu cihazdaki galeri indeksi, yerel görsel filtreleri, grafik düzenleyici (CSV, SVG, PNG), Word/PDF belge editörü, sahne animasyon düzenleyici, sandbox HTML önizleme ve mevcut belge/video/müzik araçlarına erişim.
 - Sistem durumu: mevcut oturumun ölçümleri, kişisel plan kullanımı ve sağlayıcı durum kontrolü (global telemetri değildir).
-- İsteğe bağlı bağımsız metin yedeği: Supabase Secrets içinde AI_BACKUP_ENABLED=true, GROQ_API_KEY, GROQ_MODEL ve isteğe bağlı GROQ_MAX_OUTPUT (varsayılan 4096). Sağlayıcıdaki harcama limitini ayrıca ayarlayın. Anahtar eklenmedikçe yedek çalışmaz. Kullanıcıya veri işleme sağlayıcısının değişebileceğini bildirin; fotoğraflar, seçili modeller ve danışma kurulu otomatik olarak yedeğe gönderilmez.
+- İsteğe bağlı bağımsız metin yedeği: Supabase Secrets içinde AI_BACKUP_ENABLED=true, GROQ_API_KEY, GROQ_MODEL ve isteğe bağlı GROQ_MAX_OUTPUT (varsayılan 4096). Sağlayıcıdaki harcama limitini ayrıca ayarlayın. Anahtar eklenmedikçe yedek çalışmaz. Kullanıcıya veri işleme sağlayıcısının değişebileceğini bildirin; fotoğraflar, dosyalar, kaynaklar, proje, hafıza, seçili modeller ve danışma kurulu otomatik olarak yedeğe gönderilmez.
 - Gerçek üretken video, AI nesne silme, sunucu çapında maliyet ve telemetri ayrı entegrasyon gerektirir.
 - Video stüdyosundaki mevcut araç sahne animasyonu üretir; gerçek metinden video modeli değildir.
 
