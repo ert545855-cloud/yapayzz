@@ -90,16 +90,18 @@ const pictureUrl = (prompt: string, ratio: Ratio) => {
 };
 /** Ücretsiz servis kişi başına 45 saniyede bir görsel verir; sıra gelene kadar bekler. */
 async function fetchPicture(url: string, onWait: (seconds: number) => void) {
-  for (let tries = 0; tries < 4; tries++) {
+  for (let tries = 1; tries <= 5; tries++) {
     const res = await fetch(url, { headers: { Accept: "image/*" } }).catch(() => null);
     if (res?.ok && res.headers.get("content-type")?.startsWith("image/")) return await res.blob();
-    for (let left = 46; left > 0; left--) {
+    if (tries === 5) break;
+    // Aynı ağdan başkaları da sırada olabilir; hep aynı ana denk gelmemek için süre değişir
+    for (let left = 46 + Math.floor(Math.random() * 12); left > 0; left--) {
       onWait(left);
       await new Promise((ok) => setTimeout(ok, 1000));
     }
     onWait(0);
   }
-  throw new Error("Görsel servisi şu an çok yoğun. Birkaç dakika sonra yeniden deneyin.");
+  throw new Error("Ücretsiz görsel servisi bu ağda şu an dolu. Birkaç dakika sonra ya da başka bir internet bağlantısıyla yeniden deneyin.");
 }
 const full = (message: string | undefined, text: string, other: string) => (message?.includes("sinir_doldu") ? text : other);
 
