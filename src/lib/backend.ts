@@ -29,7 +29,7 @@ export interface OwnSkill { id: string; name: string; description: string; instr
 export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean }
 export interface Profile { name: string; email: string; settings: Settings }
 export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
-export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean }
+export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string }
 export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void; onThink?(full: string): void }
 
 /** Ekranların ihtiyaç duyduğu her şey. Gerçek ve demo sürümü aynı arayüzü uygular. */

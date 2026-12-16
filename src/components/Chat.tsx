@@ -241,7 +241,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       const mine = () => ticket === request.current;
       meta = await backend.send(id, content, {
         mode, model: model || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
-        regenerate: how === "again" || undefined, extend: how === "more" || undefined,
+        regenerate: how === "again" || undefined, extend: how === "more" || undefined, partial: how === "more" ? previous : undefined,
       }, {
         onText: (full) => { answer = full; if (mine()) setLive(previous + full); },
         onThink: (t) => { if (mine()) setThought(t); },

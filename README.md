@@ -3,7 +3,7 @@
 Karar vermeden önce danışılan yapay zeka asistanı. Yapay zeka OpenRouter üzerinden ücretsiz modellerle çalışır. Demo modunda örnek yanıt döner.
 
 - **Temalar:** 8 hazır tema, kendi vurgu rengi, yazı boyutu ve yazı tipi. Hesaba kaydedilir.
-- **Beceriler:** 18 hazır beceri ve kullanıcının kendi becerileri. Görsel, müzikli kısa video, çalışan web uygulaması, Word belgesi, PowerPoint sunumu, tablo ve grafik üretir.
+- **Beceriler:** 37 hazır beceri (kod, derin düşünme, araştırma, öğretme dahil) ve kullanıcının kendi becerileri. Görsel, müzikli kısa video, çalışan web uygulaması, Word belgesi, PowerPoint sunumu, tablo ve grafik üretir.
 - **Dosyalar:** PDF, Word, Excel, PowerPoint, yazı ve fotoğraf. Metin tarayıcıda okunur, dosyanın aslı yüklenmez; fotoğraflar küçültülüp kullanıcının özel klasörüne konur.
 - **Danışma kurulu:** Üç model birbirinden habersiz yanıt verir, sonuç tek karara dönüşür. 4 mesaj hakkı kullanır.
 - **Projeler, hafıza, sohbet paylaşma, sesli yazma ve okuma, ana ekrana yükleme.**

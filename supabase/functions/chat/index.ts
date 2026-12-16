@@ -268,7 +268,8 @@ Deno.serve(async (req) => {
     content = past[last].content;
     fileIds = idsOf(past[last]);
     stale = past.slice(last + 1).map((m) => m.id);
-    if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : "";
+    // Bağlantı koptuysa yarım yanıt kaydedilmemiş olabilir; o zaman ekrandaki metin kullanılır
+    if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : typeof input?.partial === "string" ? input.partial.slice(0, 60_000) : "";
     free = Boolean(partial) && past.at(-1)!.meta?.cut === true;
     if (partial) { const { cut: _, ...rest } = past.at(-1)!.meta ?? {}; before = rest; }
     if (extend && !partial) return fail(400, "Sürdürülecek yanıt yok.");
