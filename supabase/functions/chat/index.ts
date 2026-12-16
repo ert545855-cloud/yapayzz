@@ -51,7 +51,7 @@ const CHOICES = [
   ...env("EK_MODELLER").split(",").map((x) => x.split("=").map((y) => y.trim())).filter((x) => x.length === 2 && x[1])
     .map(([name, slug], i) => ({ id: `ek${i + 1}`, name, about: "", slug, premium: true })),
 ];
-const nameOf = (slug: string) => slug.startsWith("google/gemma-4-26b") ? "Consilia Nota" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
+const nameOf = (slug: string) => slug === "groq-backup" ? "Consilia · Groq" : slug.startsWith("google/gemma-4-26b") ? "Consilia Nota" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
 const isFree = Object.values(MODELS).flat().every((m) => m.endsWith(":free") || m === "openrouter/free");
 
 const SYSTEM = env("SYSTEM_PROMPT") || `Sen Consilia'sın: her konuda yardımcı olan, sıcak ve zeki bir Türkçe asistan.
@@ -108,6 +108,7 @@ interface Ask {
   key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal; quick?: boolean;
   /** Verilirse modelin düşünceleri buraya akar. null: baştan başlandı. */
   onThink?: (text: string | null) => void;
+  independent?: boolean;
 }
 function classify(status: number, payload: any, headers: Headers, now: number) {
   const e = payload?.error, metadata = e?.metadata;
@@ -236,7 +237,7 @@ async function searchFirst(chunks: AsyncGenerator<Chunk>): Promise<{ query: stri
   return { query };
 }
 /** Yalnızca geçici hatalar yeniden denenir. Günlük kota için boşuna istek gönderilmez. */
-async function askTwice(ask: Ask): Promise<AskResult> {
+async function askOpenRouter(ask: Ask): Promise<AskResult> {
   const first = await askModel(ask);
   if (first.chunks || ask.signal.aborted) return first;
   if (first.daily) {
@@ -254,6 +255,40 @@ async function askTwice(ask: Ask): Promise<AskResult> {
   });
   if (ask.signal.aborted) return first;
   return await askModel({ ...ask, quick: true, models: [...ask.models].reverse() });
+}
+// Independent provider: opt-in on the server; text-only, automatic model mode.
+// No user key or prompt is written to logs. The administrator controls provider spend.
+const backupReady = () => env("AI_BACKUP_ENABLED") === "true" && Boolean(env("GROQ_API_KEY").trim() && env("GROQ_MODEL").trim());
+let backupUntil = 0;
+async function askTwice(ask: Ask): Promise<AskResult> {
+  const primary = await askOpenRouter(ask);
+  if (primary.chunks || ask.signal.aborted || !ask.independent || !backupReady() || backupUntil > Date.now()) return primary;
+  if (![0, 408, 429, 500, 502, 503, 504].includes(primary.status)) return primary;
+  if (ask.messages.some((m) => typeof (m as {content?: unknown}).content !== "string")) return primary;
+  try {
+    const model = env("GROQ_MODEL").trim();
+    const signal = AbortSignal.any([ask.signal, AbortSignal.timeout(45_000)]);
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST", signal,
+      headers: { Authorization: "Bearer " + env("GROQ_API_KEY").trim(), "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: ask.messages, stream: true, max_completion_tokens: Math.min(ask.max, Math.max(256, Math.min(8192, Number(env("GROQ_MAX_OUTPUT")) || 4096))) }),
+    });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      backupUntil = Date.now() + 30_000;
+      console.warn("backup provider status", res.status);
+      return primary;
+    }
+    const stream = modelStream(res.body);
+    const head: Chunk[] = [];
+    for (;;) {
+      const next = await stream.next();
+      if (next.done) return primary;
+      if (next.value.think) continue;
+      head.push(next.value.model ? {model: "groq-backup"} : next.value);
+      if (next.value.text) return {status: 200, chunks: join(head, stream)};
+    }
+  } catch { backupUntil = Date.now() + 15_000; return primary; }
 }
 async function whole(ask: Ask) {
   const r = await askModel(ask);
@@ -315,7 +350,7 @@ const safe = (s: string) => s.replaceAll(/<\/(kaynak|dosya)/g, "< /$1");
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  if (req.method === "GET") return json({ yapay_zeka: await aiStatus(), modeller: CHOICES.map(({ slug: _, ...c }) => c) });
+  if (req.method === "GET") return json({ yapay_zeka: await aiStatus(), modeller: CHOICES.map(({ slug: _, ...c }) => c), yedek_yapilandirildi: backupReady() });
   if (req.method !== "POST") return fail(405, "Bu adres yalnızca mesaj göndermek içindir.");
 
   // 1. Kimlik: oturum jetonunu Supabase'e doğrulat
@@ -547,7 +582,7 @@ Deno.serve(async (req) => {
         if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
         if (thought.length < 12_000) { thought += t; send({ t }); }
       } : undefined;
-      const ask = () => askTwice({ key, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      const ask = () => askTwice({ key, independent: !chosen && mode !== "kurul" && !pictures.size, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
       let result = await ask();
       if (result.chunks && canSearch) {
         const first = await searchFirst(result.chunks);

@@ -21,6 +21,7 @@ import { Learn, type VoteExtra } from "./Learn.tsx";
 import { Plans } from "./Plans.tsx";
 import { Skills } from "./Skills.tsx";
 import { Talk } from "./Talk.tsx";
+import { Studio, StudioHealth, type SessionMetric } from "./Studio.tsx";
 import { canTalk, wake } from "../lib/voice.ts";
 
 const STARTERS = ["gorsel", "video", "uygulama", "sarki", "dusun", "arastirma"];
@@ -57,6 +58,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [models, setModels] = useState<Model[]>([]);
   const [modes, setModes] = useState(false);
   const [error, setError] = useState("");
+  const [metrics, setMetrics] = useState<SessionMetric[]>([]);
   const [side, setSide] = useState(() => !matchMedia("(max-width: 860px)").matches);
   const [away, setAway] = useState(false); // kullanıcı yukarı kaydırdı
   const [panel, setPanel] = useState<Panel>(null);
@@ -222,6 +224,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     const content = raw.trim() || (refs.length ? "Bu dosyayı incele ve önemli noktaları özetle." : "");
     if ((!content && !again) || live !== null || loading || (how === "new" && uploads.some((u) => u.state === "busy"))) return;
     const ticket = ++request.current;
+    const startedAt = performance.now();
     const controller = new AbortController();
     abort.current = controller;
     const before = messages, sent = uploads;
@@ -271,6 +274,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       if (!controller.signal.aborted) failure = say(e);
       if (answer) meta = { ...meta, cut: true };
     }
+    if (!controller.signal.aborted) setMetrics((m) => [...m, { ms: Math.round(performance.now() - startedAt), ok: Boolean(answer) && !failure, kind: failure.includes("kota") ? "quota" : failure ? "error" : answer ? "ok" : "empty" }].slice(-100));
     if (ticket === request.current) {
       setLive(null);
       if (answer) {
@@ -353,11 +357,11 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     </div>
   );
   const starters = (
-    <div className="starters">
+    <div className="starters studio-starters">
       {STARTERS.map((id) => SKILLS.find((s) => s.id === id)!).map((s) => (
-        <button key={s.id} type="button" onClick={() => { setSkillId(s.id); setDraft(s.example); }}><Icon name={s.icon as IconName} size={18} />{s.name}</button>
+        <button key={s.id} type="button" onClick={() => { setSkillId(s.id); setDraft(s.example); }}><Icon name={s.icon as IconName} size={18} /><span><strong>{s.name}</strong><small>{s.description}</small></span></button>
       ))}
-      <button type="button" onClick={() => go("skills")}>Tümü</button>
+      <button type="button" onClick={() => go("studio")}><Icon name="layers" size={20}/><span><strong>Consilia Studio</strong><small>Tüm üretim araçları</small></span></button><button type="button" onClick={() => go("skills")}><Icon name="spark" size={20}/><span><strong>Tüm beceriler</strong><small>Keşfet ve özelleştir</small></span></button>
     </div>
   );
 
@@ -424,6 +428,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
               }} />
             </div>
           )}
+          {view === "studio" && <div className="scroller"><Studio backend={backend} scope={backend.demo ? "demo" : me.email || me.name} onUse={trySkill} /></div>}
+          {view === "health" && plan?.admin && <div className="scroller"><StudioHealth backend={backend} plan={plan} metrics={metrics} onRefresh={loadPlan} /></div>}
           {view === "learn" && <div className="scroller"><Learn backend={backend} /></div>}
           {view === "plans" && <div className="scroller"><Plans backend={backend} plan={plan} onChange={loadPlan} /></div>}
           {view === "project" && project && (
@@ -434,11 +440,12 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
           )}
           {view === "chat" && empty && (
             <div className="home">
-              <Mark size={44} />
+              <div className="home-orbit"><Mark size={52} /></div><span className="studio-eyebrow">CONSILIA · ÇALIŞMA ALANI</span>
               <h1>{me.name && !backend.demo ? `Merhaba ${me.name.split(" ")[0]}, nereden başlayalım?` : "Nereden başlayalım?"}</h1>
               {project && <p className="in-project"><Icon name="folder" size={18} />{project.name}</p>}
-              {!narrow && composer}
+              <p className="home-intro">Düşün, keşfet, tasarla. Fikirlerini bir çalışma alanında hayata geçir.</p>
               {starters}
+              {!narrow && composer}
             </div>
           )}
           {view === "chat" && !empty && (
@@ -469,6 +476,13 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
             }}><Icon name="down" /></button>
           )}
           {view === "chat" && (narrow || !empty) && composer}
+          {narrow && live === null && !side && <nav className="studio-mobile-nav" aria-label="Hızlı gezinme">
+            <button type="button" aria-current={view === "chat" ? "page" : undefined} onClick={() => go("chat")}><Icon name="compose"/>Sohbet</button>
+            <button type="button" aria-current={view === "studio" ? "page" : undefined} onClick={() => go("studio")}><Icon name="layers"/>Studio</button>
+            <button type="button" aria-current={view === "skills" ? "page" : undefined} onClick={() => go("skills")}><Icon name="spark"/>Beceriler</button>
+            <button type="button" onClick={() => setSide(true)}><Icon name="folder"/>Projeler</button>
+            <button type="button" onClick={() => setPanel({kind:"settings"})}><Icon name="settings"/>Ayarlar</button>
+          </nav>}
         </main>
 
         {talk && <Talk live={live} answer={messages.at(-1)?.role === "assistant" ? messages.at(-1)!.content : ""} error={error} auto={talk === "auto"}
