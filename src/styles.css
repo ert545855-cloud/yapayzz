@@ -371,7 +371,7 @@ input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 3px
 .preview .msg-user { align-self: flex-end; }
 .preview-answer { display: flex; gap: 0.6rem; }
 .preview a { text-decoration: underline; }
-.lines > div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 68px; border-bottom: 1px solid var(--line); }
+.lines > div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 68px; padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
 .lines span { display: grid; min-width: 0; line-height: 1.35; }
 .lines strong { font-weight: 550; }
 .lines small { color: var(--muted); font-size: 0.9375rem; overflow-wrap: anywhere; }
@@ -481,3 +481,18 @@ input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 3px
 .learn table { width: 100%; border-collapse: collapse; }
 .learn th, .learn td { padding: 0.7rem 0.5rem 0.7rem 0; text-align: left; border-bottom: 1px solid var(--line); }
 @media (max-width: 860px) { .rules li { flex-direction: column; align-items: stretch; } .rules li > button { align-self: flex-start; } }
+
+/* Sesli konuşma */
+.talk { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1rem; padding: 4.5rem 1.5rem calc(1.5rem + env(safe-area-inset-bottom)); background: var(--ground); text-align: center; outline: none; }
+.talk-close { position: absolute; top: calc(0.75rem + env(safe-area-inset-top)); right: 0.9rem; }
+.orb { position: relative; display: grid; place-items: center; width: 220px; height: 220px; flex: none; border-radius: 50%; margin: auto 0 1.9rem; }
+.orb > span { position: absolute; inset: 0; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); transition: transform 0.12s linear; }
+.orb .mark { position: relative; }
+.talk-listening .orb > span { box-shadow: inset 0 0 0 3px var(--mark-b); }
+.talk-listening .orb::before, .talk-speaking .orb::before { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--mark-b); animation: ring 1.9s var(--ease) infinite; }
+.talk-speaking .orb .mark { animation: breathe 0.9s ease-in-out infinite alternate; }
+@keyframes ring { from { transform: scale(1); opacity: 0.7; } to { transform: scale(1.2); opacity: 0; } }
+@keyframes breathe { to { transform: scale(1.07); } }
+.talk-state { font-size: 1.25rem; font-weight: 550; }
+.talk-text { display: grid; align-content: start; gap: 0.7rem; width: min(100%, 520px); min-height: 8.5rem; max-height: 32vh; overflow-y: auto; line-height: 1.5; margin-bottom: auto; }
+@media (prefers-reduced-motion: reduce) { .orb::before, .talk .mark { animation: none !important; } .orb > span { transition: none; } }

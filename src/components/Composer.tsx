@@ -13,6 +13,8 @@ interface Props {
   onChange: (v: string) => void;
   busy: boolean;
   onSend: () => void;
+  /** Sesli konuşmayı açar; desteklenmiyorsa yoktur */
+  onTalk?: () => void;
   onStop: () => void;
   focusKey: string;
   skills: Pick[];
@@ -127,6 +129,7 @@ export function Composer(p: Props) {
         {canListen && !busy && <button type="button" className={talking ? "round talking" : "round"} onClick={talk} aria-pressed={talking} aria-label={talking ? "Dinlemeyi durdur" : "Konuşarak yaz"}><Icon name="mic" size={21} /></button>}
         {busy
           ? <button type="button" className="round send" onClick={p.onStop} aria-label="Yanıtı durdur"><Icon name="stop" /></button>
+          : p.onTalk && !value.trim() && !p.files.length ? <button type="button" className="round send" onClick={p.onTalk} aria-label="Sesli konuş" title="Sesli konuş"><Icon name="wave" size={21} /></button>
           : <button className="round send" disabled={(!value.trim() && !p.files.length) || listing || loading} aria-label="Gönder"><Icon name="send" size={21} /></button>}
       </div>
       <input ref={picker} type="file" hidden multiple accept={ACCEPT} onChange={(e) => { p.onFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />

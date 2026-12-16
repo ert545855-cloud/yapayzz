@@ -46,7 +46,7 @@ export interface OwnSkill { id: string; name: string; description: string; instr
 export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean; autoFixOff?: boolean }
 export interface Profile { name: string; email: string; settings: Settings }
 export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
-export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string }
+export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string; voice?: boolean }
 export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void; onThink?(full: string): void }
 
 /** Ekranların ihtiyaç duyduğu her şey. Gerçek ve demo sürümü aynı arayüzü uygular. */
@@ -54,6 +54,8 @@ export interface Backend {
   demo: boolean;
   profile(): Promise<Profile>;
   saveProfile(change: { name?: string; settings?: Settings }): Promise<void>;
+  /** Ses kaydını yazıya çevirir (tarayıcının kendi tanıması yoksa) */
+  transcribe?(sound: Blob): Promise<string>;
   /** 1 beğendi, -1 beğenmedi, 0 geri aldı */
   vote(messageId: string, vote: number, extra?: { reason?: string; note?: string; remember?: boolean }): Promise<{ learned?: string }>;
   /** Yalnızca site yöneticisi: board, suggest, decide, add */
@@ -177,6 +179,15 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       const change = { ...(name !== undefined && { full_name: name }), ...(settings && { settings }) };
       const { error } = await db.from("profiles").update(change).eq("id", user.id);
       check(error, "Ayarlar kaydedilemedi. Yeniden deneyin.");
+    },
+    async transcribe(sound) {
+      const { data } = await db.auth.getSession();
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/media`, {
+        method: "POST", headers: { "Content-Type": "audio/wav", apikey: SUPABASE_KEY, Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: sound,
+      }).catch(() => { throw new Error("Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin."); });
+      const r = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(r?.error ?? "Ses yazıya çevrilemedi. Yeniden deneyin.");
+      return r.text as string;
     },
     vote: async (message_id, vote, extra = {}) => (await call("learn", { action: "vote", message_id, vote, ...extra })).json(),
     learn: async (action, data = {}) => (await call("learn", { action, ...data })).json(),

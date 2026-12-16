@@ -19,6 +19,8 @@ import { Sidebar, useNarrow, type View } from "./Sidebar.tsx";
 import { Learn, type VoteExtra } from "./Learn.tsx";
 import { Plans } from "./Plans.tsx";
 import { Skills } from "./Skills.tsx";
+import { Talk } from "./Talk.tsx";
+import { canTalk, wake } from "../lib/voice.ts";
 
 const STARTERS = ["gorsel", "video", "uygulama", "dusun", "arastirma", "sunum"];
 const MODES: [Mode, string, string, IconName][] = [
@@ -26,6 +28,8 @@ const MODES: [Mode, string, string, IconName][] = [
   ["derin", "Derin", "Önce uzun uzun düşünür, düşüncesini de gösterir. Daha yavaş", "brain"],
   ["kurul", "Danışma kurulu", "Üç model ayrı ayrı düşünür, tek karar çıkar. 4 mesaj hakkı kullanır", "council"],
 ];
+// Siri kestirmesi ve uygulama simgesindeki "Konuş" bu adresle açar: /?konus=1
+const wantsTalk = new URLSearchParams(location.search).has("konus");
 type Panel = { kind: "settings"; tab?: string } | { kind: "clear" } | { kind: "project"; target: Project | null } | { kind: "rename" | "delete" | "move" | "share"; target: Conversation } | null;
 interface Upload extends Attached { refs?: FileRef[] }
 const say = (e: unknown) => (e instanceof Error ? e.message : "Bir sorun oluştu. Yeniden deneyin.");
@@ -61,6 +65,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [skillId, setSkillId] = useState<string | null>(null);
   const [active, setActive] = useState<string[]>([]); // seçili kaynaklar
+  const talkable = canTalk(!backend.demo);
+  const [talk, setTalk] = useState<"" | "auto" | "tap">(wantsTalk && talkable ? "tap" : "");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [field, setField] = useState("");
   const [link, setLink] = useState<string | null | undefined>(undefined); // paylaşım adresi
@@ -82,6 +88,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   useEffect(() => {
     refresh();
     loadPlan();
+    if (wantsTalk) history.replaceState(null, "", location.pathname);
     backend.profile().then((p) => {
       setMe(p);
       settings.current = p.settings;
@@ -204,7 +211,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setUploads((u) => u.filter((x) => x.key !== key));
   }
 
-  async function send(raw: string, how: "new" | "again" | "more" | "ask" = "new", round = 0) {
+  async function send(raw: string, how: "new" | "again" | "more" | "ask" = "new", round = 0, voice = false) {
     const again = how === "again" || how === "more";
     const aside = how === "ask"; // düğmeden gelen soru: kullanıcının yazdığı taslağa dokunmaz
     const refs = again || aside ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
@@ -246,7 +253,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
       if (!aside) setSkillId(null);
       const mine = () => ticket === request.current;
       meta = await backend.send(id, content, {
-        mode, model: model || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
+        mode: voice ? "hizli" : mode, model: voice ? undefined : model || undefined, voice: voice || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
         regenerate: how === "again" || undefined, extend: how === "more" || undefined, partial: how === "more" ? previous : undefined,
       }, {
         onText: (full) => { answer = full; if (mine()) setLive(previous + full); },
@@ -285,6 +292,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   sendRef.current = send;
   const retry = useCallback(() => sendRef.current("", "again"), []);
   const askNow = useCallback((t: string) => { sendRef.current(t, "ask"); }, []);
+  const speakOut = useCallback((t: string) => { sendRef.current(t, "ask", 0, true); }, []);
   const vote = useCallback((id: string, v: number, extra?: VoteExtra) => backend.vote(id, v, extra), [backend]);
   const more = useCallback(() => sendRef.current("", "more"), []);
   const showMemory = useCallback(() => setPanel({ kind: "settings", tab: "memory" }), []);
@@ -326,7 +334,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
           <button type="button" className="icon-button" onClick={() => setError("")} aria-label="Uyarıyı kapat"><Icon name="close" size={18} /></button>
         </p>
       )}
-      <Composer value={draft} onChange={setDraft} busy={live !== null} onSend={() => send(draft)} onStop={() => abort.current?.abort()}
+      <Composer value={draft} onChange={setDraft} busy={live !== null} onSend={() => send(draft)} onStop={() => abort.current?.abort()} onTalk={talkable ? () => { wake(); setTalk("auto"); } : undefined}
         focusKey={activeId ?? "new"} skills={picks} skill={skill} onSkill={(s) => setSkillId(s?.id ?? null)} sources={sources} active={active}
         onSource={(id) => setActive((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id].slice(-5)))} onConnect={() => go("apps")}
         files={uploads} onFiles={attach} onDrop={detach} onError={setError} />
@@ -452,6 +460,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
           {view === "chat" && (narrow || !empty) && composer}
         </main>
 
+        {talk && <Talk live={live} answer={messages.at(-1)?.role === "assistant" ? messages.at(-1)!.content : ""} error={error} auto={talk === "auto"}
+          onSay={speakOut} onStop={() => abort.current?.abort()} onClose={() => setTalk("")} transcribe={backend.transcribe} />}
         {panel?.kind === "settings" && (
           <Settings backend={backend} tab={panel.tab} demo={backend.demo} me={me} look={look} plan={plan} onPlans={() => { setPanel(null); go("plans"); }} chats={list?.length ?? 0} onLook={changeLook}
             onSave={(name, about, style) => patchSettings({ about, style }, name)} onSwitch={patchSettings} onExport={exportChats}

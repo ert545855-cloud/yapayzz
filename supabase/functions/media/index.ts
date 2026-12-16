@@ -1,4 +1,5 @@
 // Görsel üretimi. Cloudflare anahtarı varsa onu, yoksa anahtarsız Pollinations servisini kullanır.
+// Ses gönderilirse (Content-Type: audio/wav) Cloudflare Whisper ile yazıya çevirir; ses saklanmaz.
 // Görsel kullanıcının özel klasörüne kaydedilir.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { planOf } from "../_shared/plan.ts";
@@ -32,11 +33,39 @@ async function pollinations(url: string) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+const MAX_SOUND = 1_400_000; // 16 kHz tek kanal WAV, yaklaşık 43 saniye
+async function transcribe(req: Request, user: string) {
+  const id = env("CLOUDFLARE_ACCOUNT_ID"), token = env("CLOUDFLARE_API_TOKEN");
+  if (!id || !token) return reply({ error: "Bu tarayıcıda sesli konuşma için sitenin Cloudflare anahtarı gerekiyor." }, 503);
+  if (Number(req.headers.get("Content-Length") ?? 0) > MAX_SOUND) return reply({ error: "Ses çok uzun. Daha kısa konuşun." }, 413);
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.length < 1000 || bytes.length > MAX_SOUND || bytes[0] !== 0x52) return reply({ error: "Ses okunamadı. Yeniden deneyin." }, 400);
+  const plan = await planOf(admin, user);
+  const { data: allowed, error } = await admin.rpc("consume_voice", { p_user: user, p_limit: plan.messages * 2 });
+  if (error) return reply({ error: "Kullanım hakkı okunamadı. Biraz sonra yeniden deneyin." }, 500);
+  if (!allowed) return reply({ error: "Bugünkü sesli konuşma hakkınız doldu. Yazarak devam edebilirsiniz." }, 429);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${id}/ai/run/@cf/openai/whisper-large-v3-turbo`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ audio: btoa(s), language: "tr", task: "transcribe", vad_filter: true }), signal: AbortSignal.timeout(30_000),
+  }).catch(() => null);
+  const j = await res?.json().catch(() => null);
+  if (typeof j?.result?.text !== "string") {
+    console.error("ses çevrilemedi", res?.status, JSON.stringify(j?.errors ?? "").slice(0, 300));
+    return reply({ error: "Ses yazıya çevrilemedi. Yeniden deneyin." }, 502);
+  }
+  const text = j.result.text.replace(/\s+/g, " ").trim();
+  // Whisper sessizlikte televizyon altyazısı uydurabiliyor
+  return reply({ text: /^(altyaz[ıi]|izlediğiniz için|abone ol|alt yazı)/i.test(text) && text.length < 60 ? "" : text.slice(0, 2000) });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: auth } = token && req.method === "POST" ? await admin.auth.getUser(token) : { data: { user: null } };
   if (!auth.user) return reply({ error: "Oturumun süresi doldu. Yeniden giriş yapın." }, 401);
+  if (req.headers.get("Content-Type")?.startsWith("audio/")) return await transcribe(req, auth.user.id);
   const input = await req.json().catch(() => ({}));
   const prompt = String(input.prompt ?? "").trim().slice(0, 1500);
   const path = `${auth.user.id}/uretim/${String(input.key ?? "")}.jpg`;

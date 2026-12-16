@@ -57,6 +57,12 @@ Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/inde
 - `YONETICI` ayarındaki hesap **Planlar** sayfasında üye e-postasıyla Premium verir veya kaldırır. Süre bitince hesap kendiliğinden ücretsiz plana döner.
 - Ödeme sonrası Premium elle açılır. Ödeme kuruluşundan otomatik bildirim almak için ayrı bir bağlantı yazılmalıdır.
 
+## Sesli konuşma
+
+- Boş yazı kutusundaki ses düğmesi karşılıklı konuşmayı açar: dinler, kısa yanıtı sesli okur, yeniden dinler. `/?konus=1` adresi doğrudan bu ekranı açar (Siri kestirmesi için).
+- Chrome ve Edge tarayıcının kendi ses tanımasını kullanır. iPhone'da ve tanıması olmayan tarayıcılarda ses `media` fonksiyonuna gider, Cloudflare Whisper yazıya çevirir ve saklanmaz. Bunun için `CLOUDFLARE_*` anahtarları gerekir.
+- Her soru 1 mesaj hakkı kullanır. Okuma sesi cihazın Türkçe sesidir.
+
 ## Geri bildirimden öğrenme
 
 - **Kişiye özel:** Beğenilmeyen yanıta yazılan not, o kullanıcının hafızasına "Yanıt tercihi" olarak eklenir ve sonraki yanıtlarda uygulanır. Ayarlar > Öğrenme bölümünden silinir.
