@@ -1,7 +1,7 @@
 // Kullanıcının planı ve günlük kullanımı. Yönetici (YONETICI ayarındaki e-postalar) buradan Premium verir ve kaldırır.
 // Ayarlar: YONETICI = e-posta,e-posta   PREMIUM_FIYAT = "199 TL / ay"   ODEME_LINKI = https://...
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { planOf, PLANS } from "../_shared/plan.ts";
+import { isBoss, planOf, PLANS } from "../_shared/plan.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -20,8 +20,8 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: auth } = token ? await admin.auth.getUser(token) : { data: { user: null } };
   if (!auth.user) return fail(401, "Oturumun süresi doldu. Yeniden giriş yapın.");
-  const { id, email, email_confirmed_at } = auth.user;
-  const boss = Boolean(email && email_confirmed_at) && env("YONETICI").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean).includes(email!.toLowerCase());
+  const { id } = auth.user;
+  const boss = isBoss(auth.user);
   const input = await req.json().catch(() => ({}));
 
   if (input.action === "status") {

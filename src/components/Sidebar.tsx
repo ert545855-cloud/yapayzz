@@ -3,7 +3,7 @@ import type { Conversation, Project } from "../lib/backend.ts";
 import { Icon } from "./Icon.tsx";
 import { Logo } from "./Mark.tsx";
 
-export type View = "chat" | "skills" | "apps" | "project" | "plans";
+export type View = "chat" | "skills" | "apps" | "project" | "plans" | "learn";
 interface Props {
   open: boolean;
   view: View;
@@ -11,6 +11,7 @@ interface Props {
   activeId: string | null;
   name: string;
   email: string;
+  admin: boolean;
   premium: boolean | null; // null: henüz bilinmiyor
   onClose: () => void;
   onNew: () => void;
@@ -82,6 +83,7 @@ export function Sidebar(p: Props) {
           {query !== null && <input type="search" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Başlık yazın" aria-label="Sohbetlerde ara" />}
           <button type="button" aria-current={p.view === "skills" ? "page" : undefined} onClick={() => p.onView("skills")}><Icon name="spark" />Beceriler</button>
           <button type="button" aria-current={p.view === "apps" ? "page" : undefined} onClick={() => p.onView("apps")}><Icon name="plug" />Eklentiler</button>
+          {p.admin && <button type="button" aria-current={p.view === "learn" ? "page" : undefined} onClick={() => p.onView("learn")}><Icon name="chart" />Gelişim</button>}
         </nav>
         <div className="history">
           <section>

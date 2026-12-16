@@ -33,7 +33,7 @@ Kod değişikliği gerekmez. İsteğe bağlı ayarlar aynı yere eklenir:
 | `MODEL_KOD`, `MODEL_KOD_DERIN` | Kod ve uygulama modelleri | GLM 5.3, Nemotron 3 Ultra (ücretsiz) |
 | `MODEL_FOTO` | Fotoğraf okuyan modeller | Gemma 4, Nemotron VL (ücretsiz) |
 | `MODEL_KURUL` | Danışma kurulunun üyeleri | Gemma 4, Nemotron 3 Ultra, GLM 5.3 |
-| `EK_MODELLER` | Premium üyelerin seçebileceği ek modeller: `Consilia Ultra=openai/...`. Bakiye harcar | Yok |
+| `EK_MODELLER` | Premium üyelerin seçebileceği ek modeller: `Consilia Saga=openai/...`. Bakiye harcar | Yok |
 | `TAVILY_API_KEY` | İnternet aramasını açar. [tavily.com](https://tavily.com) ayda 1.000 ücretsiz arama verir | Arama kapalı |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Görselleri Cloudflare Workers AI çizer, sıra beklenmez | Pollinations: kişi başı 45 saniyede bir görsel |
 | `IMAGE_LIMIT` | Kişi başı günlük görsel | 20 |
@@ -52,10 +52,17 @@ Başka bir sağlayıcı kullanacaksanız yalnızca `supabase/functions/chat/inde
 
 ## Abonelikler ve model adları
 
-- Kullanıcı modelleri **Consilia Mini, Vizyon, Pro ve Max** adlarıyla görür. Arkadaki modeller `supabase/functions/chat/index.ts` içindeki `CHOICES` listesindedir.
+- Kullanıcı modelleri **Consilia Nota, Verso, Canto ve Epos** (küçükten büyüğe: not, dize, şiir bölümü, destan) adlarıyla görür. Arkadaki modeller `supabase/functions/chat/index.ts` içindeki `CHOICES` listesindedir.
 - Ayarlar > Hesap bölümünde modellerin başka şirketlerin modelleri üzerinde çalıştığı yazar. Bu satırı kaldırmayın: kullanıcı verisinin kime gittiği bilinmelidir.
 - `YONETICI` ayarındaki hesap **Planlar** sayfasında üye e-postasıyla Premium verir veya kaldırır. Süre bitince hesap kendiliğinden ücretsiz plana döner.
 - Ödeme sonrası Premium elle açılır. Ödeme kuruluşundan otomatik bildirim almak için ayrı bir bağlantı yazılmalıdır.
+
+## Geri bildirimden öğrenme
+
+- **Kişiye özel:** Beğenilmeyen yanıta yazılan not, o kullanıcının hafızasına "Yanıt tercihi" olarak eklenir ve sonraki yanıtlarda uygulanır. Ayarlar > Öğrenme bölümünden silinir.
+- **Herkes için:** Beş not birikince yapay zeka en fazla üç kural önerir. Yönetici **Gelişim** sayfasında onaylamadan hiçbir kural uygulanmaz. Öneri için yalnızca kullanıcıların yazdığı notlar okunur, sohbetler okunmaz.
+- **Kod:** Yapılan uygulama açılışta hata verirse bir kez kendiliğinden düzeltilir.
+- Modelin kendisi eğitilmez; öğrenilenler her yanıtta talimat olarak eklenir.
 
 ## Gmail, Takvim ve Drive'ı açma
 
@@ -97,6 +104,8 @@ Supabase'de **Authentication** bölümünde:
 | `supabase/functions/chat` | Yapay zekaya giden sunucu fonksiyonu ve kaynaklar |
 | `supabase/functions/connections` | Eklenti bağlantıları |
 | `supabase/functions/media` | Görsel üretimi |
+| `supabase/functions/plan` | Planlar ve üye yönetimi |
+| `supabase/functions/learn` | Geri bildirim ve öğrenilen kurallar |
 | `src/lib/film.ts` | Video ve müzik motoru |
 
 Sunucu fonksiyonları Supabase'e bu depodaki belirli bir sürümden yayınlanır: `import "https://raw.githubusercontent.com/ert545855-cloud/yapayzz/<sürüm>/supabase/functions/chat/index.ts"`.

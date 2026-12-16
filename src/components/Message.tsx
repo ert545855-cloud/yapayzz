@@ -6,6 +6,7 @@ import type { FileRef, Meta } from "../lib/backend.ts";
 import { canSpeak, hush, speak } from "../lib/voice.ts";
 import { Block, CopyButton } from "./Blocks.tsx";
 import { Icon } from "./Icon.tsx";
+import { Vote, type VoteExtra } from "./Learn.tsx";
 import { FileContext } from "./FileContext.ts";
 
 const components = {
@@ -54,9 +55,9 @@ export function Think({ text, seconds }: { text: string; seconds?: number }) {
   );
 }
 
-interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void }
+interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void; id?: string; vote?: number; onVote?: (id: string, vote: number, extra?: VoteExtra) => Promise<{ learned?: string }>; onAsk?: (text: string) => void }
 
-export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory }: Props) {
+export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory, id, vote, onVote, onAsk }: Props) {
   if (role === "user") {
     return (
       <div className="from-user">
@@ -82,12 +83,14 @@ export const Message = memo(function Message({ role, content, meta, live, onAgai
           <CopyButton bare text={() => content} label="Yanıtı kopyala" />
           {canSpeak && <Speak text={content} />}
           {onAgain && <button type="button" className="act bare" onClick={onAgain} aria-label="Yeniden yanıtla" title="Yeniden yanıtla"><Icon name="refresh" size={18} /></button>}
+          {id && onVote && <Vote value={vote} onVote={(v, extra) => onVote(id, v, extra)} onAgain={onAgain} />}
           {meta?.skill && <span className="used"><Icon name="spark" size={16} />{meta.skill}</span>}
           {meta?.sources?.map((s) => <span key={s.id} className={s.ok ? "used" : "used off"}><Icon name={s.ok ? "check" : "close"} size={16} />{s.name}{!s.ok && `: ${s.note}`}</span>)}
           {meta?.memory && <button type="button" className="used" onClick={onMemory}><Icon name="brain" size={16} />Hafızaya eklendi</button>}
           {meta?.model && <span className="used">{meta.model}</span>}
         </div>
       )}
+      {!live && onAsk && meta?.next && <div className="next">{meta.next.map((q) => <button key={q} type="button" onClick={() => onAsk(q)}>{q}</button>)}</div>}
     </article>
   );
 });

@@ -14,6 +14,8 @@ export interface BlockTools {
   fresh?: boolean;
   addSkill?: (s: { name: string; description: string; instructions: string }) => Promise<void>;
   ask?: (text: string) => void;
+  /** Yeni gelen uygulama hata verirse düzeltmeyi kendisi ister (bir kez). */
+  autoFix?: boolean;
   images?: {
     saved(prompt: string, ratio: Ratio): Promise<{ url: string; version: number } | null>;
     make(prompt: string, ratio: Ratio, version: number, onWait: (seconds: number) => void): Promise<string>;

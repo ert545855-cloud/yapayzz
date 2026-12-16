@@ -11,6 +11,10 @@ export type Mode = "hizli" | "derin" | "kurul";
 export interface Conversation { id: string; title: string; updated_at: string; project_id: string | null }
 export interface FileRef { id: string; name: string; kind: "text" | "image"; path?: string | null }
 export interface Meta {
+  /** Sunucunun bu yanıta verdiği kimlik (geri bildirim için). */
+  id?: string;
+  /** Sorulabilecek devam soruları */
+  next?: string[];
   skill?: string;
   model?: string;
   sources?: { id: string; name: string; ok: boolean; note?: string }[];
@@ -27,13 +31,19 @@ export interface Plan {
   used: { messages: number; images: number };
 }
 export interface Model { id: string; name: string; about: string; premium: boolean }
+export interface Board {
+  skills: { name: string; good: number; bad: number }[];
+  notes: { reason: string; note: string; skill: string | null; created_at: string }[];
+  rules: { id: string; rule: string; why: string; status: "pending" | "active" }[];
+  waiting: number; enough: number;
+}
 export interface Member { email: string; until: string | null }
 export interface Project { id: string; name: string; instructions: string }
 export interface Memory { id: string; content: string }
 export interface Shared { title: string; created_at: string; messages: { role: "user" | "assistant"; content: string }[] }
-export interface Message { id: string; role: "user" | "assistant"; content: string; meta?: Meta }
+export interface Message { id: string; role: "user" | "assistant"; content: string; meta?: Meta; vote?: number }
 export interface OwnSkill { id: string; name: string; description: string; instructions: string }
-export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean }
+export interface Settings { look?: unknown; about?: string; style?: string; skillsOff?: string[]; memoryOff?: boolean; autoFixOff?: boolean }
 export interface Profile { name: string; email: string; settings: Settings }
 export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
 export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean; partial?: string }
@@ -44,6 +54,10 @@ export interface Backend {
   demo: boolean;
   profile(): Promise<Profile>;
   saveProfile(change: { name?: string; settings?: Settings }): Promise<void>;
+  /** 1 beğendi, -1 beğenmedi, 0 geri aldı */
+  vote(messageId: string, vote: number, extra?: { reason?: string; note?: string; remember?: boolean }): Promise<{ learned?: string }>;
+  /** Yalnızca site yöneticisi: board, suggest, decide, add */
+  learn(action: string, data?: Record<string, unknown>): Promise<unknown>;
   plan(): Promise<Plan>;
   /** Yalnızca site yöneticisi: list, grant, revoke */
   members(action: string, data?: { email: string; months?: number | null }): Promise<{ members?: Member[] }>;
@@ -164,6 +178,8 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       const { error } = await db.from("profiles").update(change).eq("id", user.id);
       check(error, "Ayarlar kaydedilemedi. Yeniden deneyin.");
     },
+    vote: async (message_id, vote, extra = {}) => (await call("learn", { action: "vote", message_id, vote, ...extra })).json(),
+    learn: async (action, data = {}) => (await call("learn", { action, ...data })).json(),
     plan: async () => (await call("plan", { action: "status" })).json(),
     members: async (action, data = undefined) => (await call("plan", { action, ...data })).json(),
     async conversations() {
@@ -173,10 +189,10 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       return data ?? [];
     },
     async messages(id) {
-      const { data, error } = await db.from("messages").select("id, role, content, meta")
+      const { data, error } = await db.from("messages").select("id, role, content, meta, feedback(vote)")
         .eq("conversation_id", id).order("created_at").limit(500);
       check(error, "Mesajlar yüklenemedi. Sohbeti yeniden açın.");
-      return (data ?? []) as Message[];
+      return (data ?? []).map(({ feedback, ...m }) => ({ ...m, vote: ([feedback].flat()[0] as { vote: number } | null | undefined)?.vote })) as Message[];
     },
     async create(title, project_id) {
       const { data, error } = await db.from("conversations").insert({ title, project_id }).select("id, title, updated_at, project_id").single();
@@ -364,6 +380,8 @@ export function demoBackend(): Backend {
     demo: true,
     profile: async () => me,
     saveProfile: async ({ name, settings }) => { me = { ...me, ...(name !== undefined && { name }), ...(settings && { settings }) }; },
+    vote: async () => ({}),
+    learn: async () => ({}),
     plan: async () => ({ premium: false, until: null, price: "", link: "", admin: false, limits: { free: { messages: 15, images: 20 }, premium: { messages: 100, images: 60 } }, used: { messages: used, images: 0 } }),
     members: async () => ({}),
     conversations: async () => [...list].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),

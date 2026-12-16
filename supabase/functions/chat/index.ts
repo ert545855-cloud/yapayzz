@@ -40,16 +40,16 @@ const MODELS = {
   kurul: list("MODEL_KURUL", [GEMMA, ULTRA, GLM]),
 };
 // Kullanıcının gördüğü Consilia modelleri ve arkalarında çalışan modeller.
-// Ekleme: EK_MODELLER = "Consilia Ultra=openai/...,Consilia Zeka=anthropic/..." (bakiye harcar, yalnızca Premium seçebilir)
+// Ekleme: EK_MODELLER = "Consilia Saga=openai/..." (bakiye harcar, yalnızca Premium seçebilir)
 const CHOICES = [
-  { id: "mini", name: "Consilia Mini", about: "Günlük sorular için hızlı", slug: GEMMA, premium: false },
-  { id: "vizyon", name: "Consilia Vizyon", about: "Fotoğraf ve belge okumada iyi", slug: VL, premium: false },
-  { id: "pro", name: "Consilia Pro", about: "Kod ve uzun yazılar için", slug: GLM, premium: false },
-  { id: "max", name: "Consilia Max", about: "En zor sorular için en büyük model", slug: ULTRA, premium: true },
+  { id: "nota", name: "Consilia Nota", about: "Günlük sorular için hızlı", slug: GEMMA, premium: false },
+  { id: "verso", name: "Consilia Verso", about: "Fotoğraf ve belge okumada iyi", slug: VL, premium: false },
+  { id: "canto", name: "Consilia Canto", about: "Kod ve uzun yazılar için", slug: GLM, premium: false },
+  { id: "epos", name: "Consilia Epos", about: "En zor sorular için en büyük model", slug: ULTRA, premium: true },
   ...env("EK_MODELLER").split(",").map((x) => x.split("=").map((y) => y.trim())).filter((x) => x.length === 2 && x[1])
     .map(([name, slug], i) => ({ id: `ek${i + 1}`, name, about: "", slug, premium: true })),
 ];
-const nameOf = (slug: string) => slug.startsWith("google/gemma-4-26b") ? "Consilia Mini" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
+const nameOf = (slug: string) => slug.startsWith("google/gemma-4-26b") ? "Consilia Nota" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
 const isFree = Object.values(MODELS).flat().every((m) => m.endsWith(":free") || m === "openrouter/free");
 
 const SYSTEM = env("SYSTEM_PROMPT") || `Sen Consilia'sın: her konuda yardımcı olan, sıcak ve zeki bir Türkçe asistan.
@@ -66,6 +66,9 @@ const STYLE: Record<string, string> = {
   derin: "\n- Konu gerektiriyorsa ayrıntılı ele al: seçenekleri, riskleri ve sonuçları karşılaştır, net bir öneri ver.",
 };
 const MEMORY = `Kullanıcı bu mesajda kendisi hakkında ileride de işe yarayacak kalıcı bir bilgi verirse (işi, projesi, tercihi, yakınlarının adı gibi) yanıtın en sonuna ayrı satırda <hafiza>tek kısa cümle</hafiza> ekle. Geçici istekleri, tahminlerini, zaten bilinenleri ve sağlık, inanç, siyaset, şifre, kimlik veya kart bilgisi gibi hassas bilgileri ekleme. Çoğu mesajda ekleme. Bundan söz etme.`;
+
+const NEXT = `Konu devam etmeye uygunsa yanıtın en sonuna, kullanıcının sana sorabileceği 2 kısa devam sorusunu kullanıcının ağzından, her birini ayrı satırda <oneri>soru</oneri> biçiminde ekle. Her soru en fazla 60 karakter olsun ve yanıtındaki somut bir şeye dayansın. Selamlaşmada ve tek cümlelik yanıtlarda ekleme. Bundan söz etme.`;
+const TASTE = "Yanıt tercihi: "; // learn fonksiyonunun hafızaya yazdığı notların başı
 
 const admin = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -191,34 +194,51 @@ async function whole(ask: Ask) {
   return text.trim();
 }
 
-/** Akıştan <hafiza>…</hafiza> bölümlerini ayıklar. */
-function memoryFilter() {
-  const OPEN = "<hafiza>", CLOSE = "</hafiza>";
-  let hold = "", inside = false;
-  const found: string[] = [];
+/** Akıştan <hafiza>…</hafiza> ve <oneri>…</oneri> bölümlerini ayıklar. */
+function tagFilter() {
+  const NAMES = ["hafiza", "oneri"] as const;
+  let hold = "", inside: (typeof NAMES)[number] | null = null;
+  const found = { hafiza: [] as string[], oneri: [] as string[] };
   return {
     found,
     push(text: string, end = false) {
       hold += text;
       let out = "";
       while (true) {
-        const mark = inside ? CLOSE : OPEN;
-        const at = hold.indexOf(mark);
-        if (at >= 0) {
-          if (inside) found.push(hold.slice(0, at).trim()); else out += hold.slice(0, at);
+        if (inside) {
+          const mark = `</${inside}>`, at = hold.indexOf(mark);
+          if (at < 0) return out; // kapanış gelmediyse atılır
+          found[inside].push(hold.slice(0, at).trim());
           hold = hold.slice(at + mark.length);
-          inside = !inside;
+          inside = null;
           continue;
         }
-        if (inside) return out; // kapanış gelmediyse atılır
+        const next = NAMES.map((name) => ({ name, at: hold.indexOf(`<${name}>`) })).filter((x) => x.at >= 0).sort((x, y) => x.at - y.at)[0];
+        if (next) {
+          out += hold.slice(0, next.at);
+          hold = hold.slice(next.at + next.name.length + 2);
+          inside = next.name;
+          continue;
+        }
         let keep = 0;
-        if (!end) for (let n = Math.min(OPEN.length - 1, hold.length); n > 0; n--) if (OPEN.startsWith(hold.slice(-n))) { keep = n; break; }
+        if (!end) for (let n = Math.min(7, hold.length); n > 0; n--) if (NAMES.some((name) => `<${name}>`.startsWith(hold.slice(-n)))) { keep = n; break; }
         out += hold.slice(0, hold.length - keep);
         hold = hold.slice(hold.length - keep);
         return out;
       }
     },
   };
+}
+
+// Yöneticinin onayladığı kurallar (learn fonksiyonu). Bir dakika bellekte tutulur.
+let learned = { rules: [] as string[], at: 0 };
+async function rulesNow() {
+  if (Date.now() - learned.at > 60_000) {
+    const { data, error } = await admin.from("improvements").select("rule").eq("status", "active").order("created_at").limit(12);
+    if (error) console.error("kurallar okunamadı", error.message);
+    learned = { rules: data?.map((x) => x.rule as string) ?? learned.rules, at: Date.now() };
+  }
+  return learned.rules;
 }
 
 interface FileRow { id: string; name: string; kind: string; content: string; path: string | null }
@@ -276,7 +296,7 @@ Deno.serve(async (req) => {
     // Bağlantı koptuysa yarım yanıt kaydedilmemiş olabilir; o zaman ekrandaki metin kullanılır
     if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : typeof input?.partial === "string" ? input.partial.slice(0, 60_000) : "";
     free = Boolean(partial) && past.at(-1)!.meta?.cut === true;
-    if (partial) { const { cut: _, ...rest } = past.at(-1)!.meta ?? {}; before = rest; }
+    if (partial) { const { cut: _, next: __, ...rest } = past.at(-1)!.meta ?? {}; before = rest; }
     if (extend && !partial) return fail(400, "Sürdürülecek yanıt yok.");
     past = past.slice(0, last);
   }
@@ -297,8 +317,10 @@ Deno.serve(async (req) => {
   const late = AbortSignal.timeout(DEADLINE);
 
   async function work(send: (event: Record<string, unknown>) => void) {
+    const answerId = crypto.randomUUID(); // geri bildirim bu kimliğe bağlanır
     let answer = partial, asked = false, done = false;
     const meta: Record<string, unknown> = { ...before };
+    const tell = () => send({ m: { ...meta, id: answerId } });
     const giveUp = async (message: string) => {
       if (!free) await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
       send({ e: message });
@@ -323,12 +345,13 @@ Deno.serve(async (req) => {
       const sourceIds = [...new Set([...(links.length ? ["baglanti"] : []), ...wanted, ...(searching ? ["web"] : [])])];
       if (sourceIds.length) send({ s: "Kaynaklar okunuyor" });
       const everyFile = [...new Set([...fileIds, ...past.flatMap(idsOf)])];
-      const [{ data: project }, { data: memories }, { data: sent }, { data: shared }, sources] = await Promise.all([
+      const [{ data: project }, { data: memories }, { data: sent }, { data: shared }, sources, rules] = await Promise.all([
         conversation!.project_id ? admin.from("projects").select("name, instructions").eq("id", conversation!.project_id).eq("user_id", userId).maybeSingle() : { data: null },
         admin.from("memories").select("content").eq("user_id", userId).order("created_at").limit(100),
         everyFile.length ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).in("id", everyFile) : { data: [] },
         conversation!.project_id ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).eq("project_id", conversation!.project_id).limit(20) : { data: [] },
         readSources(sourceIds, admin, userId, content, searching),
+        rulesNow(),
       ]);
       const byId = new Map(((sent ?? []) as FileRow[]).map((f) => [f.id, f]));
       const current = fileIds.map((id) => byId.get(id)).filter((f): f is FileRow => Boolean(f));
@@ -360,13 +383,18 @@ Deno.serve(async (req) => {
       const now = new Date().toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", dateStyle: "full", timeStyle: "short" });
       // Dışarıdan gelen metin varken hafızaya yazılmaz: bir sayfa veya e-posta hafızayı değiştiremesin
       const remember = prefs.memoryOff !== true && !sources.length && !documents.length && !pictures.size && !coding;
+      const known = prefs.memoryOff === true ? [] : (memories ?? []).map((m) => m.content as string);
+      const tastes = known.filter((x) => x.startsWith(TASTE)).map((x) => x.slice(TASTE.length)), facts = known.filter((x) => !x.startsWith(TASTE));
       const system = [
         SYSTEM + STYLE[mode === "hizli" && !thinking ? "hizli" : "derin"],
         `Şu an: ${now}.`,
         profile?.full_name && `Kullanıcının adı: ${profile.full_name}.`,
         clip(prefs.about) && `Kullanıcının kendisi hakkında yazdıkları:\n${clip(prefs.about)}`,
         clip(prefs.style) && `Kullanıcının istediği yanıt tarzı:\n${clip(prefs.style)}`,
-        prefs.memoryOff !== true && memories?.length && `Önceki sohbetlerden hatırladıkların (yalnızca ilgiliyse kullan):\n${memories.map((m) => `- ${m.content}`).join("\n")}`,
+        rules.length && `Kullanıcıların geri bildirimlerinden öğrenilen kurallar:\n${rules.map((x) => `- ${x}`).join("\n")}`,
+        tastes.length && `Bu kullanıcının önceki yanıtlarına verdiği geri bildirim. Uy:\n${tastes.map((x) => `- ${x}`).join("\n")}`,
+        facts.length && `Önceki sohbetlerden hatırladıkların (yalnızca ilgiliyse kullan):\n${facts.map((x) => `- ${x}`).join("\n")}`,
+        !coding && mode !== "kurul" && !extend && NEXT,
         remember && MEMORY,
         project && `Bu sohbet "${project.name}" projesinde.${project.instructions ? ` Proje talimatı:\n${project.instructions}` : ""}`,
         skill && `Bu yanıtta "${skill.name}" becerisini uygula:\n${skill.instructions}`,
@@ -405,7 +433,7 @@ Deno.serve(async (req) => {
         }))).filter((o) => o.text);
         if (!opinions.length) return await giveUp("Kurul üyeleri şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
         meta.council = opinions;
-        send({ m: meta });
+        tell();
         send({ s: "Ortak karar yazılıyor" });
         messages.push({
           role: "user",
@@ -414,7 +442,7 @@ Deno.serve(async (req) => {
             `En sonda "**Kararı değiştirecek şey**" olarak tek bir koşul yaz. Danışmanların hata yaptığını görürsen düzelt. Gerçekte olmayan bir fikir ayrılığı uydurma.`,
         });
       } else {
-        send({ m: meta });
+        tell();
         send({ s: coding && !thinking ? "Kod yazılıyor" : "Düşünüyor" });
       }
       let thought = "", began = 0;
@@ -431,7 +459,7 @@ Deno.serve(async (req) => {
 
       if (thought.trim()) {
         meta.think = { text: thought.trim().slice(0, 12_000), seconds: Math.max(1, Math.round((Date.now() - began) / 1000)) };
-        send({ m: meta });
+        tell();
       }
       const { error: saveError } = again
         ? await admin.from("messages").delete().in("id", stale)
@@ -444,7 +472,7 @@ Deno.serve(async (req) => {
       asked = true;
 
       // 7. Akıt
-      const filter = memoryFilter();
+      const filter = tagFilter();
       const out = (text: string) => { if (text) { answer += text; send({ d: text }); } };
       let first = Boolean(partial);
       for await (const c of result.chunks) {
@@ -454,19 +482,21 @@ Deno.serve(async (req) => {
         if (c.text) out(filter.push(c.text));
       }
       out(filter.push("", true));
-      const known = new Set((memories ?? []).map((m) => m.content.toLocaleLowerCase("tr")));
-      const fresh = remember && !partial ? [...new Set(filter.found)].filter((x) => x && x.length <= 300 && !known.has(x.toLocaleLowerCase("tr"))).slice(0, 2) : [];
+      const already = new Set((memories ?? []).map((m) => m.content.toLocaleLowerCase("tr")));
+      const fresh = remember && !partial ? [...new Set(filter.found.hafiza)].filter((x) => x && x.length <= 300 && !already.has(x.toLocaleLowerCase("tr"))).slice(0, 2) : [];
       if (fresh.length) {
         const { error } = await admin.from("memories").insert(fresh.map((x) => ({ user_id: userId, content: x })));
         if (!error) meta.memory = fresh;
       }
+      const next = [...new Set(filter.found.oneri)].filter((x) => x && x.length <= 90).slice(0, 2);
+      if (next.length) meta.next = next;
       done = true;
       if (!answer.trim()) return await giveUp("Boş yanıt geldi. Yeniden deneyin.");
-      send({ m: meta });
+      tell();
     } catch (e) {
       if (late.aborted && asked) {
         meta.cut = true;
-        send({ m: meta });
+        tell();
       } else if (!stop.signal.aborted) {
         console.error("sohbet hatası", e instanceof Error ? e.message : e);
         if (asked) send({ e: "Yanıt yarıda kesildi. Yeniden deneyebilirsiniz." });
@@ -476,7 +506,7 @@ Deno.serve(async (req) => {
       // Kullanıcı durdursa da yazılan kısım kaydedilir
       if (asked && answer.trim()) {
         if (!done) meta.cut = true;
-        const { error } = await admin.from("messages").insert({ conversation_id: conversationId, role: "assistant", content: answer.trimEnd(), meta });
+        const { error } = await admin.from("messages").insert({ id: answerId, conversation_id: conversationId, role: "assistant", content: answer.trimEnd(), meta });
         if (error) console.error("yanıt kaydedilemedi", error.message);
       }
     }

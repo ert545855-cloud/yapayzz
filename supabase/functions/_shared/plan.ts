@@ -14,3 +14,7 @@ export async function planOf(db: SupabaseClient, user: string): Promise<Plan> {
   const premium = Boolean(data) && (!data!.until || Date.parse(data!.until) > Date.now());
   return { premium, until: premium ? data!.until : null, ...PLANS[premium ? "premium" : "free"] };
 }
+
+/** YONETICI ayarındaki onaylanmış e-postalar yönetici sayılır. */
+export const isBoss = (u: { email?: string; email_confirmed_at?: string }) =>
+  Boolean(u.email && u.email_confirmed_at) && (Deno.env.get("YONETICI") ?? "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean).includes(u.email!.toLowerCase());

@@ -16,6 +16,7 @@ import { Message, Think } from "./Message.tsx";
 import { ProjectForm, ProjectPage } from "./Projects.tsx";
 import { Settings } from "./Settings.tsx";
 import { Sidebar, useNarrow, type View } from "./Sidebar.tsx";
+import { Learn, type VoteExtra } from "./Learn.tsx";
 import { Plans } from "./Plans.tsx";
 import { Skills } from "./Skills.tsx";
 
@@ -203,11 +204,12 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setUploads((u) => u.filter((x) => x.key !== key));
   }
 
-  async function send(raw: string, how: "new" | "again" | "more" = "new", round = 0) {
-    const again = how !== "new";
-    const refs = again ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
+  async function send(raw: string, how: "new" | "again" | "more" | "ask" = "new", round = 0) {
+    const again = how === "again" || how === "more";
+    const aside = how === "ask"; // düğmeden gelen soru: kullanıcının yazdığı taslağa dokunmaz
+    const refs = again || aside ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
     const content = raw.trim() || (refs.length ? "Bu dosyayı incele ve önemli noktaları özetle." : "");
-    if ((!content && !again) || live !== null || loading || (!again && uploads.some((u) => u.state === "busy"))) return;
+    if ((!content && !again) || live !== null || loading || (how === "new" && uploads.some((u) => u.state === "busy"))) return;
     const ticket = ++request.current;
     const controller = new AbortController();
     abort.current = controller;
@@ -217,13 +219,13 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     stick.current = true;
     setView("chat");
     setError("");
-    if (!again) { setDraft(""); setUploads([]); }
+    if (how === "new") { setDraft(""); setUploads([]); }
     setMessages(again ? before.slice(0, -1) : [...before, question]);
     setLive(previous);
     setLiveMeta(how === "more" ? before.at(-1)!.meta ?? {} : {});
     setThought("");
     setStep(how === "more" ? "Devam ediyor" : "Gönderiliyor");
-    const picked = skillId;
+    const picked = aside ? null : skillId;
     const inProject = projectId;
     let id = activeId;
     let created = false;
@@ -241,7 +243,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
           setList((l) => [c, ...(l ?? [])]);
         }
       }
-      setSkillId(null);
+      if (!aside) setSkillId(null);
       const mine = () => ticket === request.current;
       meta = await backend.send(id, content, {
         mode, model: model || undefined, skill: picked ?? undefined, sources: active, files: refs.length ? refs.map((f) => f.id) : undefined,
@@ -259,7 +261,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     if (ticket === request.current) {
       setLive(null);
       if (answer) {
-        const done: Msg = { id: crypto.randomUUID(), role: "assistant", content: previous + answer, meta };
+        const done: Msg = { id: meta.id ?? crypto.randomUUID(), role: "assistant", content: previous + answer, meta };
         setFreshId(done.id);
         setMessages((m) => [...m, done]);
         // Kod sunucu süresine takıldıysa kullanıcıya sormadan sürdür
@@ -269,7 +271,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
         setError(failure);
         if (!answer && !again) { // hiç yanıt gelmedi: soruyu kutuya geri koy
           setMessages(before);
-          setDraft((d) => d || raw.trim());
+          if (!aside) setDraft((d) => d || raw.trim());
           setUploads((u) => (u.length ? u : sent));
           setSkillId(picked);
           if (created) setActiveId(null);
@@ -282,6 +284,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const sendRef = useRef(send);
   sendRef.current = send;
   const retry = useCallback(() => sendRef.current("", "again"), []);
+  const askNow = useCallback((t: string) => { sendRef.current(t, "ask"); }, []);
+  const vote = useCallback((id: string, v: number, extra?: VoteExtra) => backend.vote(id, v, extra), [backend]);
   const more = useCallback(() => sendRef.current("", "more"), []);
   const showMemory = useCallback(() => setPanel({ kind: "settings", tab: "memory" }), []);
 
@@ -305,9 +309,12 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   }
 
   const tools = useMemo<BlockTools>(() => ({
-    live: false, addSkill: saveSkill, ask: (t) => sendRef.current(t), images: { saved: backend.savedImage, make: backend.makeImage },
+    live: false, addSkill: saveSkill, ask: askNow, images: { saved: backend.savedImage, make: backend.makeImage },
   }), [backend]); // eslint-disable-line
-  const freshTools = useMemo<BlockTools>(() => ({ ...tools, fresh: true }), [tools]);
+  // Kendi düzeltmesi de hata verirse durur, sonsuza kadar denemez
+  const asked = messages.findLast((m) => m.role === "user")?.content ?? "";
+  const autoFix = !backend.demo && me.settings.autoFixOff !== true && !asked.includes("çalışırken şu hatayı verdi");
+  const freshTools = useMemo<BlockTools>(() => ({ ...tools, fresh: true, autoFix }), [tools, autoFix]);
   const liveTools = useMemo<BlockTools>(() => ({ live: true }), []);
   const empty = !activeId && messages.length === 0;
   const last = messages.length - 1;
@@ -338,7 +345,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   return (
     <FileContext.Provider value={backend.fileUrl}>
       <div className={`app ${side ? "with-side" : ""}`}>
-        <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email} premium={plan ? plan.premium : null} projects={projects} projectId={projectId}
+        <Sidebar open={side} view={view} list={list} activeId={activeId} name={me.name} email={me.email} premium={plan ? plan.premium : null} admin={plan?.admin === true} projects={projects} projectId={projectId}
           onClose={() => setSide(false)} onNew={() => startNew()} onView={go} onSelect={open}
           onProject={(id) => { leave(); setActiveId(null); setMessages([]); setProjectId(id); setView("project"); }} onNewProject={() => setPanel({ kind: "project", target: null })}
           onMove={(c) => setPanel({ kind: "move", target: c })}
@@ -398,6 +405,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
               }} />
             </div>
           )}
+          {view === "learn" && <div className="scroller"><Learn backend={backend} /></div>}
           {view === "plans" && <div className="scroller"><Plans backend={backend} plan={plan} onChange={loadPlan} /></div>}
           {view === "project" && project && (
             <div className="scroller">
@@ -426,7 +434,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
                 {messages.map((m, i) => (
                   <BlockContext.Provider key={m.id} value={m.id === freshId ? freshTools : tools}>
                     <Message role={m.role} content={m.content} meta={m.meta} onAgain={i === last && m.role === "assistant" && live === null ? retry : undefined}
-                      onMore={i === last && live === null ? more : undefined} onMemory={showMemory} />
+                      onMore={i === last && live === null ? more : undefined} onMemory={showMemory} id={m.meta?.id ?? m.id} vote={m.vote} onVote={backend.demo ? undefined : vote} onAsk={i === last && live === null ? askNow : undefined} />
                   </BlockContext.Provider>
                 ))}
                 {live && <BlockContext.Provider value={liveTools}><Message role="assistant" content={live} meta={liveMeta} live /></BlockContext.Provider>}
@@ -446,7 +454,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
 
         {panel?.kind === "settings" && (
           <Settings backend={backend} tab={panel.tab} demo={backend.demo} me={me} look={look} plan={plan} onPlans={() => { setPanel(null); go("plans"); }} chats={list?.length ?? 0} onLook={changeLook}
-            onSave={(name, about, style) => patchSettings({ about, style }, name)} onMemoryOff={(memoryOff) => patchSettings({ memoryOff })} onExport={exportChats}
+            onSave={(name, about, style) => patchSettings({ about, style }, name)} onSwitch={patchSettings} onExport={exportChats}
             onClear={() => setPanel({ kind: "clear" })} onSignOut={onSignOut} onClose={() => setPanel(null)} />
         )}
         {panel?.kind === "project" && (

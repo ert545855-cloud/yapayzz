@@ -23,7 +23,7 @@ function wrap(kind: "html" | "js" | "py", code: string, id: string) {
 }
 
 export function CodeBlock({ lang, text }: { lang: string; text: string }) {
-  const { live, fresh, ask } = useContext(BlockContext);
+  const { live, fresh, ask, autoFix } = useContext(BlockContext);
   const id = useId();
   const l = lang.toLowerCase();
   const kind = l === "html" || (!l && /^\s*<!doctype html/i.test(text)) ? "html" : ["js", "javascript", "mjs"].includes(l) ? "js" : ["py", "python"].includes(l) ? "py" : null;
@@ -68,6 +68,14 @@ export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const named = text.split("\n", 1)[0].match(/([\w-]+\.[a-z]{1,5})\b/i)?.[1];
   const title = kind === "html" ? text.match(/<title>([^<]{1,50})/i)?.[1]?.trim() ?? "Uygulama" : named ?? NAMES[l] ?? (lang || "Metin");
 
+  const repair = () => { setFull(false); ask?.(`"${title}" çalışırken şu hatayı verdi:\n\n${errors.slice(0, 3).map((e) => e.text).join("\n")}\n\nNedenini bul ve düzeltilmiş kodun tamamını ver.`); };
+  const repairing = Boolean(fresh && autoFix && page && ask && run === 1 && errors.length);
+  useEffect(() => { // açılışta gelen hataların hepsi toplansın diye biraz beklenir
+    if (!repairing) return;
+    const t = setTimeout(repair, 1500);
+    return () => clearTimeout(t);
+  }, [repairing]); // eslint-disable-line
+
   return (
     <div className={`code ${full ? "full" : ""}`}>
       <header>
@@ -96,7 +104,7 @@ export function CodeBlock({ lang, text }: { lang: string; text: string }) {
             </div>
           )}
           {errors.length > 0 && ask && (
-            <div className="code-fix"><button type="button" className="act main" onClick={() => { setFull(false); ask(`"${title}" çalışırken şu hatayı verdi:\n\n${errors.slice(0, 3).map((e) => e.text).join("\n")}\n\nNedenini bul ve düzeltilmiş kodun tamamını ver.`); }}><Icon name="spark" size={18} />Hatayı düzelttir</button></div>
+            <div className="code-fix">{repairing ? <p role="status"><Icon name="spark" size={18} />Hata buldu, kendisi düzeltiyor…</p> : <button type="button" className="act main" onClick={repair}><Icon name="spark" size={18} />Hatayı düzelttir</button>}</div>
           )}
         </div>
       )}

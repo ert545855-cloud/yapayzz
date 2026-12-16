@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Backend, Memory, Plan, Profile } from "../lib/backend.ts";
+import type { Backend, Memory, Plan, Profile, Settings as Saved } from "../lib/backend.ts";
 import { ACCENTS, currentTheme, DEFAULT_LOOK, THEMES, type Look } from "../lib/look.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -7,12 +7,12 @@ import { Mark } from "./Mark.tsx";
 import { dateOf } from "./Plans.tsx";
 import { canInstall, install, installed, isApple } from "../lib/install.ts";
 
-const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["memory", "Hafıza", "brain"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
+const TABS: [string, string, IconName][] = [["look", "Görünüm", "palette"], ["me", "Kişiselleştirme", "person"], ["memory", "Öğrenme", "brain"], ["data", "Veriler", "data"], ["account", "Hesap", "settings"]];
 
 interface Props {
   backend: Backend;
   tab?: string;
-  onMemoryOff: (off: boolean) => Promise<void>;
+  onSwitch: (change: Saved) => Promise<void>;
   demo: boolean;
   me: Profile;
   look: Look;
@@ -86,7 +86,7 @@ export function Settings(p: Props) {
             </form>
           )}
 
-          {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} onOff={p.onMemoryOff} />}
+          {tab === "memory" && <MemoryTab backend={p.backend} off={p.me.settings.memoryOff === true} noFix={p.me.settings.autoFixOff === true} onSwitch={p.onSwitch} />}
 
           {tab === "data" && <div className="lines">
             <div><span><strong>Bugünkü mesajlar</strong><small>Hak her gece yenilenir.</small></span><b>{p.plan ? `${p.plan.used.messages} / ${limits!.messages}` : "…"}</b></div>
@@ -109,7 +109,7 @@ export function Settings(p: Props) {
   );
 }
 
-function MemoryTab({ backend, off, onOff }: { backend: Backend; off: boolean; onOff: (off: boolean) => Promise<void> }) {
+function MemoryTab({ backend, off, noFix, onSwitch }: { backend: Backend; off: boolean; noFix: boolean; onSwitch: (change: Saved) => Promise<void> }) {
   const [list, setList] = useState<Memory[] | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -118,7 +118,9 @@ function MemoryTab({ backend, off, onOff }: { backend: Backend; off: boolean; on
   return (
     <div className="stack">
       <div className="lines"><div><span><strong>Sohbetler arasında hatırla</strong><small>İşiniz, projeleriniz ve tercihleriniz gibi bilgileri not eder. Sağlık, şifre gibi özel bilgileri kaydetmemesi istenir.</small></span>
-        <button type="button" className="switch-button" role="switch" aria-checked={!off} aria-label="Hafıza" onClick={() => run(() => onOff(!off))}><i className="switch-dot" /></button></div></div>
+        <button type="button" className="switch-button" role="switch" aria-checked={!off} aria-label="Hafıza" onClick={() => run(() => onSwitch({ memoryOff: !off }))}><i className="switch-dot" /></button></div>
+        <div><span><strong>Hatasını kendi düzeltsin</strong><small>Yaptığı uygulama açılışta hata verirse bir kez kendisi düzeltir. Bu, 1 mesaj hakkı kullanır.</small></span>
+          <button type="button" className="switch-button" role="switch" aria-checked={!noFix} aria-label="Hatasını kendi düzeltsin" onClick={() => run(() => onSwitch({ autoFixOff: !noFix }))}><i className="switch-dot" /></button></div></div>
       <form className="add-row" onSubmit={(e) => { e.preventDefault(); const v = text.trim(); if (v) run(async () => { const m = await backend.addMemory(v); setList((l) => [m, ...(l ?? [])]); setText(""); }); }}>
         <input value={text} maxLength={300} onChange={(e) => setText(e.target.value)} placeholder="Hatırlamasını istediğiniz bir şey" aria-label="Hafızaya ekle" /><button className="act main" disabled={!text.trim()}>Ekle</button>
       </form>
