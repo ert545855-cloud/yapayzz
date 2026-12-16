@@ -109,10 +109,39 @@ interface Ask {
   /** Verilirse modelin düşünceleri buraya akar. null: baştan başlandı. */
   onThink?: (text: string | null) => void;
 }
+function classify(status: number, payload: any, headers: Headers, now: number) {
+  const e = payload?.error, metadata = e?.metadata;
+  const source = String(metadata?.limit_source ?? "");
+  const daily = status === 429 && (source === "openrouter_free_tier_daily" || /free-models-per-day/i.test(String(e?.message ?? "")));
+  const rawReset = headers.get("x-ratelimit-reset") ?? metadata?.headers?.["X-RateLimit-Reset"] ?? metadata?.headers?.["x-ratelimit-reset"];
+  const reset = Number(rawReset);
+  const resetAt = Number.isFinite(reset) && reset > 0 ? (reset < 1e12 ? reset * 1000 : reset) : 0;
+  const rawRetry = headers.get("retry-after") ?? metadata?.headers?.["Retry-After"] ?? metadata?.headers?.["retry-after"];
+  const seconds = rawRetry == null ? NaN : Number(rawRetry);
+  const retryAt = Number.isFinite(seconds) ? now + Math.max(0, seconds) * 1000 : rawRetry ? Date.parse(rawRetry) : 0;
+  const waitMs = Math.max(0, (Number.isFinite(retryAt) ? retryAt : 0) - now, resetAt - now);
+  return { status, daily, resetAt, waitMs, source: /^[a-z0-9_]{1,80}$/i.test(source) ? source : "" };
+}
+type AskResult = { status: number; chunks?: AsyncGenerator<Chunk>; daily?: boolean; resetAt?: number; waitMs?: number };
+const freeModel = (model: string) => model.endsWith(":free") || model === "openrouter/free";
+// Worker-local cooldown only; OpenRouter is authoritative across workers.
+let freeUntil = 0;
+let freeReset = 0;
+const dailyMessage = (resetAt = freeReset) => {
+  const next = resetAt > Date.now() && resetAt < Date.now() + 172_800_000
+    ? " Kota " + new Date(resetAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", dateStyle: "short", timeStyle: "short" }) + " civarında yenilenir."
+    : "";
+  return "Yapay zeka sağlayıcısının günlük ücretsiz istek kotası doldu." + next + " Başarısız istek için mesaj hakkı harcanmaz. Yönetici, hizmet kapasitesini artırabilir.";
+};
 const THINK_LIMIT = 70_000; // bu süre içinde yazmaya başlamayan model bırakılır
 
 /** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 40 saniye sessizlik hata sayılır. */
-async function askModel({ key, models, messages, max, signal, quick, onThink }: Ask) {
+async function askModel({ key, models, messages, max, signal, quick, onThink }: Ask): Promise<AskResult> {
+  if (signal.aborted) return { status: 0 };
+  if (freeUntil > Date.now()) {
+    models = models.filter((model) => !freeModel(model));
+    if (!models.length) return { status: 429, daily: true, resetAt: freeReset };
+  }
   const slow = new AbortController();
   const long = onThink && setTimeout(() => slow.abort(), THINK_LIMIT);
   onThink?.(null);
@@ -125,8 +154,14 @@ async function askModel({ key, models, messages, max, signal, quick, onThink }: 
       signal: AbortSignal.any([signal, slow.signal]),
     });
     if (!res.ok || !res.body) {
-      console.error("model yanıt vermedi", res.status, (await res.text().catch(() => "")).slice(0, 400));
-      return { status: res.status };
+      const body = await res.json().catch(() => null);
+      const failure = classify(res.status, body, res.headers, Date.now());
+      console.error("model yanıt vermedi", failure.status, failure.source || "unknown");
+      if (failure.daily) {
+        freeReset = failure.resetAt;
+        freeUntil = failure.resetAt > Date.now() ? Math.min(failure.resetAt, Date.now() + 60_000) : Date.now() + 60_000;
+      }
+      return failure;
     }
     const chunks = modelStream(res.body);
     const head: Chunk[] = [];
@@ -200,11 +235,24 @@ async function searchFirst(chunks: AsyncGenerator<Chunk>): Promise<{ query: stri
   await chunks.return(undefined);
   return { query };
 }
-/** Önce istenen sırayla, olmazsa kısa bir beklemeyle tersten dener: yoğunluk çoğunlukla birkaç saniye sürer. */
-async function askTwice(ask: Ask) {
+/** Yalnızca geçici hatalar yeniden denenir. Günlük kota için boşuna istek gönderilmez. */
+async function askTwice(ask: Ask): Promise<AskResult> {
   const first = await askModel(ask);
-  if (first.chunks || first.status === 401 || first.status === 402 || ask.signal.aborted) return first;
-  await new Promise((r) => setTimeout(r, 1500));
+  if (first.chunks || ask.signal.aborted) return first;
+  if (first.daily) {
+    const paid = ask.models.filter((model) => !freeModel(model));
+    return paid.length ? await askModel({ ...ask, models: paid }) : first;
+  }
+  if (![0, 408, 429, 500, 502, 503, 504].includes(first.status)) return first;
+  const delay = Math.max(first.waitMs ?? 0, 1500 + Math.random() * 1000);
+  if (delay > 8000) return first;
+  await new Promise<void>((resolve) => {
+    const finish = () => { clearTimeout(timer); ask.signal.removeEventListener("abort", finish); resolve(); };
+    const timer = setTimeout(finish, delay);
+    ask.signal.addEventListener("abort", finish, { once: true });
+    if (ask.signal.aborted) finish();
+  });
+  if (ask.signal.aborted) return first;
   return await askModel({ ...ask, quick: true, models: [...ask.models].reverse() });
 }
 async function whole(ask: Ask) {
@@ -480,7 +528,7 @@ Deno.serve(async (req) => {
           send({ s: `Kurul düşünüyor, ${++ready}/${members.length}` });
           return { model: nameOf(m), text };
         }))).filter((o) => o.text);
-        if (!opinions.length) return await giveUp("Kurul üyeleri şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
+        if (!opinions.length) return await giveUp(freeUntil > Date.now() && members.every(freeModel) ? dailyMessage() : "Kurul üyeleri şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
         meta.council = opinions;
         tell();
         send({ s: "Ortak karar yazılıyor" });
@@ -515,8 +563,10 @@ Deno.serve(async (req) => {
         } else result = { ...result, chunks: first.chunks };
       }
       if (!result.chunks) {
-        return await giveUp(result.status === 429 ? "Yapay zeka şu an çok yoğun. Birkaç dakika sonra yeniden deneyin."
-          : result.status === 402 ? "Yapay zeka hesabının bakiyesi bitti. Site yöneticisinin bakiye yüklemesi gerekiyor."
+        return await giveUp(result.daily ? dailyMessage(result.resetAt)
+          : result.status === 429 ? "Yapay zeka sağlayıcısının geçici istek sınırına ulaşıldı. " + ((result.waitMs ?? 0) > 0 ? Math.ceil(result.waitMs! / 1000) + " saniye sonra tekrar deneyin." : "Biraz sonra tekrar deneyin.")
+          : result.status === 401 || result.status === 403 ? "Yapay zeka bağlantısı yetkilendirilemedi. Site yöneticisi bağlantıyı kontrol etmeli."
+          : result.status === 402 ? "Yapay zeka hesabının bakiyesi veya harcama sınırı yetersiz. Site yöneticisi kontrol etmeli."
           : "Yapay zeka şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
       }
 
