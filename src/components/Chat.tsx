@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SKILLS } from "../../supabase/functions/_shared/skills.ts";
+import { inCode } from "../../supabase/functions/_shared/text.ts";
 import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
 import { save } from "../lib/blocks.ts";
 import { readFile } from "../lib/files.ts";
@@ -197,7 +198,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setUploads((u) => u.filter((x) => x.key !== key));
   }
 
-  async function send(raw: string, how: "new" | "again" | "more" = "new") {
+  async function send(raw: string, how: "new" | "again" | "more" = "new", round = 0) {
     const again = how !== "new";
     const refs = again ? [] : uploads.flatMap((u) => u.refs ?? []).slice(0, 6);
     const content = raw.trim() || (refs.length ? "Bu dosyayı incele ve önemli noktaları özetle." : "");
@@ -254,6 +255,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
         const done: Msg = { id: crypto.randomUUID(), role: "assistant", content: previous + answer, meta };
         setFreshId(done.id);
         setMessages((m) => [...m, done]);
+        // Kod sunucu süresine takıldıysa kullanıcıya sormadan sürdür
+        if (meta.cut && !failure && !controller.signal.aborted && round < 3 && inCode(done.content)) setTimeout(() => { if (ticket === request.current) sendRef.current("", "more", round + 1); }, 400);
       } else if (again) setMessages(before);
       if (failure) {
         setError(failure);

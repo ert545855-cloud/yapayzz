@@ -6,6 +6,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { pickSkill, SKILLS } from "../_shared/skills.ts";
+import { inCode } from "../_shared/text.ts";
 import { linksIn, readSources } from "./sources.ts";
 
 const CORS = {
@@ -245,11 +246,12 @@ Deno.serve(async (req) => {
 
   const { data: rows } = await admin.from("messages").select("id, role, content, meta")
     .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(HISTORY);
-  type Row = { id: string; role: string; content: string; meta?: { files?: { id: string }[] } };
+  type Row = { id: string; role: string; content: string; meta?: { files?: { id: string }[]; cut?: boolean } };
   const idsOf = (m: Row) => (m.meta?.files ?? []).map((f) => f.id);
   let past = ((rows ?? []) as Row[]).reverse();
   let stale: string[] = []; // yeniden yanıtta silinecek eski yanıt
   let partial = ""; // sürdürülecek yanıt
+  let free = false; // sınıra takılan yanıtı sürdürmek hak harcamaz
   if (again) {
     const last = past.findLastIndex((m) => m.role === "user");
     if (last < 0) return fail(400, "Yeniden yanıtlanacak soru yok.");
@@ -257,13 +259,14 @@ Deno.serve(async (req) => {
     fileIds = idsOf(past[last]);
     stale = past.slice(last + 1).map((m) => m.id);
     if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : "";
+    free = Boolean(partial) && past.at(-1)!.meta?.cut === true;
     if (extend && !partial) return fail(400, "Sürdürülecek yanıt yok.");
     past = past.slice(0, last);
   }
 
   // 4. Günlük hak. Kurul dört model çağrısı yaptığı için dört hak harcar.
   const cost = mode === "kurul" ? MODELS.kurul.length + 1 : 1;
-  const { data: allowed, error: quotaError } = await admin.rpc("consume_many", { p_user: userId, p_limit: DAILY_LIMIT, p_amount: cost });
+  const { data: allowed, error: quotaError } = free ? { data: true, error: null } : await admin.rpc("consume_many", { p_user: userId, p_limit: DAILY_LIMIT, p_amount: cost });
   if (quotaError) return fail(500, "Kullanım hakkı okunamadı. Biraz sonra yeniden deneyin.");
   if (!allowed) {
     return fail(429, cost > 1 ? `Danışma kurulu ${cost} mesaj hakkı kullanır, bugün o kadar hakkınız kalmadı. Hızlı modla sorabilirsiniz.` : `Bugünkü ${DAILY_LIMIT} mesajlık hakkınız doldu. Yarın yenilenir.`);
@@ -277,7 +280,7 @@ Deno.serve(async (req) => {
     let answer = partial, asked = false, done = false;
     const meta: Record<string, unknown> = {};
     const giveUp = async (message: string) => {
-      await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
+      if (!free) await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
       send({ e: message });
     };
     try {
@@ -358,9 +361,8 @@ Deno.serve(async (req) => {
       ];
 
       if (partial) {
-        const inCode = (partial.match(/^```/gm) ?? []).length % 2 === 1;
         messages.push({ role: "assistant", content: partial }, {
-          role: "user", content: `Yanıtın uzunluk sınırına takılıp yarıda kaldı. Tam kaldığın karakterden devam et: baştan alma, özür dileme, hiçbir satırı tekrarlama.${inCode ? " Şu an açık bir kod bloğunun içindesin; yeni kod bloğu açma, doğrudan kodun devamını yaz ve sonunda bloğu kapat." : ""}`,
+          role: "user", content: `Yanıtın uzunluk sınırına takılıp yarıda kaldı. Tam kaldığın karakterden devam et: baştan alma, özür dileme, hiçbir satırı tekrarlama.${inCode(partial) ? " Şu an açık bir kod bloğunun içindesin; yeni kod bloğu açma, doğrudan kodun devamını yaz ve sonunda bloğu kapat." : ""}`,
         });
       }
 

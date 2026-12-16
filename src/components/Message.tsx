@@ -1,6 +1,7 @@
 import { isValidElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { fenceHtml } from "../../supabase/functions/_shared/text.ts";
 import type { FileRef, Meta } from "../lib/backend.ts";
 import { canSpeak, hush, speak } from "../lib/voice.ts";
 import { Block, CopyButton } from "./Blocks.tsx";
@@ -17,7 +18,7 @@ const components = {
   table: ({ children }: { children?: ReactNode }) => <div className="table-wrap"><table>{children}</table></div>,
   img: ({ alt }: { alt?: string }) => <span>{alt}</span>, // dış resim yüklenmez
 };
-const Text = memo(({ children }: { children: string }) => <Markdown remarkPlugins={[remarkGfm]} components={components}>{children}</Markdown>);
+const Text = memo(({ children }: { children: string }) => <Markdown remarkPlugins={[remarkGfm]} components={components}>{fenceHtml(children)}</Markdown>);
 
 export function FileChip({ file }: { file: FileRef }) {
   const open = useContext(FileContext);

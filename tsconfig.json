@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "supabase/functions/_shared/skills.ts"]
+  "include": ["src", "supabase/functions/_shared/skills.ts", "supabase/functions/_shared/text.ts"]
 }
