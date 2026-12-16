@@ -423,3 +423,10 @@ input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 3px
   .sidebar, .switch-dot, .switch-dot::after { transition: none !important; }
 }
 @keyframes fade { from { opacity: 0.45; } }
+
+.think { margin: 0 0 1rem; }
+.think summary { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; cursor: pointer; list-style: none; color: var(--muted); }
+.think summary::-webkit-details-marker { display: none; }
+.think[open] summary svg:last-child { transform: rotate(180deg); }
+.think small { display: block; color: var(--muted); margin-bottom: 0.5rem; }
+.think > div { max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.85rem 1rem; border-radius: 14px; background: var(--panel); color: var(--muted); font-size: 0.9375rem; line-height: 1.55; }

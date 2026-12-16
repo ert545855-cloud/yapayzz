@@ -2,7 +2,7 @@ import { takeGoogleReturn } from "./oauth.ts"; // ilk sırada kalmalı
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { DEMO_ONLY, SUPABASE_KEY, SUPABASE_URL } from "../config.ts";
 import { pickSkill, SKILLS } from "../../supabase/functions/_shared/skills.ts";
-import { demoReply } from "./demo.ts";
+import { DEMO_THINK, demoReply } from "./demo.ts";
 import type { ReadFile } from "./files.ts";
 import { SIZE, type Ratio } from "./film.ts";
 export { takeGoogleReturn };
@@ -16,6 +16,7 @@ export interface Meta {
   sources?: { id: string; name: string; ok: boolean; note?: string }[];
   council?: { model: string; text: string }[];
   memory?: string[];
+  think?: { text: string; seconds: number };
   files?: FileRef[];
   /** Yanıt uzunluk sınırında kesildi. */
   cut?: boolean;
@@ -29,7 +30,7 @@ export interface Settings { look?: unknown; about?: string; style?: string; skil
 export interface Profile { name: string; email: string; settings: Settings }
 export interface Connections { ready: { google: boolean; web: boolean }; connected: { provider: string; account: string }[] }
 export interface SendOptions { mode: Mode; model?: string; skill?: string; sources: string[]; files?: string[]; regenerate?: boolean; extend?: boolean }
-export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void }
+export interface SendEvents { onText(full: string): void; onStatus(text: string): void; onMeta(meta: Meta): void; onThink?(full: string): void }
 
 /** Ekranların ihtiyaç duyduğu her şey. Gerçek ve demo sürümü aynı arayüzü uygular. */
 export interface Backend {
@@ -297,11 +298,11 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       await bucket.upload(`${user.id}/uretim/${key}.jpg`, blob, { contentType: blob.type });
       return URL.createObjectURL(blob);
     },
-    async send(id, content, options, { onText, onStatus, onMeta }, signal) {
+    async send(id, content, options, { onText, onStatus, onMeta, onThink }, signal) {
       const res = await call("chat", { v: 2, conversation_id: id, content, ...options }, signal);
       if (!res.body) throw new Error("Yanıt alınamadı. Yeniden deneyin.");
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let text = "", buffer = "", failure = "";
+      let text = "", buffer = "", failure = "", thought = "";
       let meta: Meta = {};
       while (true) {
         const { done, value } = await reader.read();
@@ -310,8 +311,9 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
         buffer = lines.pop()!;
         for (const line of lines) {
           if (!line) continue;
-          const e = JSON.parse(line) as { d?: string; s?: string; m?: Meta; e?: string };
+          const e = JSON.parse(line) as { d?: string; s?: string; m?: Meta; e?: string; t?: string | null };
           if (e.d) text += e.d;
+          if (e.t !== undefined) { thought = e.t === null ? "" : thought + e.t; onThink?.(thought); }
           if (e.s) onStatus(e.s);
           if (e.m) { meta = e.m; onMeta(meta); }
           if (e.e) failure = e.e;
@@ -339,7 +341,7 @@ export function demoBackend(): Backend {
   const id = () => crypto.randomUUID();
   const reply = (q: string, skillId?: string) => {
     const skill = SKILLS.find((s) => s.id === skillId) ?? pickSkill(q);
-    return { text: demoReply(skill?.id), meta: skill ? { skill: skill.name } : {} };
+    return { text: demoReply(skill?.id), meta: { ...(skill && { skill: skill.name }), ...(skill?.id === "dusun" && { think: DEMO_THINK }) } as Meta };
   };
   const seed = (title: string, question: string, hoursAgo: number) => {
     const c = { id: id(), title, updated_at: new Date(Date.now() - hoursAgo * 36e5).toISOString(), project_id: null };

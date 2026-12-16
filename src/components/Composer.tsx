@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ACCEPT } from "../lib/files.ts";
 import { canListen, listen } from "../lib/voice.ts";
 import { Brand } from "./Brand.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 
-export interface Pick { id: string; name: string; description: string; icon: IconName }
+export interface Pick { id: string; name: string; description: string; icon: IconName; group: string }
 export interface Source { id: string; name: string; description: string; ready: boolean }
 export interface Attached { key: string; name: string; image?: string; state: "busy" | "ok" }
 
@@ -93,8 +93,7 @@ export function Composer(p: Props) {
               {s.ready && <i className="switch-dot" />}
             </button>
           ))}
-          <h3>Beceriler</h3>
-          {p.skills.map((s) => option(s))}
+          {[...new Set(p.skills.map((s) => s.group))].map((g) => <Fragment key={g}><h3>{g}</h3>{p.skills.filter((s) => s.group === g).map((s) => option(s))}</Fragment>)}
         </div>
       )}
       {(skill || p.active.length > 0 || p.files.length > 0) && (

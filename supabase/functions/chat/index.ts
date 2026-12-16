@@ -91,18 +91,25 @@ async function aiStatus(): Promise<string> {
   return text;
 }
 
-type Chunk = { text?: string; model?: string; cut?: boolean };
-interface Ask { key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal; quick?: boolean }
+type Chunk = { text?: string; model?: string; cut?: boolean; think?: string };
+interface Ask {
+  key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal; quick?: boolean;
+  /** Verilirse modelin düşünceleri buraya akar. null: baştan başlandı. */
+  onThink?: (text: string | null) => void;
+}
+const THINK_LIMIT = 70_000; // bu süre içinde yazmaya başlamayan model bırakılır
 
 /** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 40 saniye sessizlik hata sayılır. */
-async function askModel({ key, models, messages, max, signal, quick }: Ask) {
+async function askModel({ key, models, messages, max, signal, quick, onThink }: Ask) {
   const slow = new AbortController();
+  const long = onThink && setTimeout(() => slow.abort(), THINK_LIMIT);
+  onThink?.(null);
   let timer = setTimeout(() => slow.abort(), 40_000);
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
-      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, ...(quick && { reasoning: { effort: "low" } }) }),
+      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, reasoning: { effort: quick ? "low" : "medium" } }),
       signal: AbortSignal.any([signal, slow.signal]),
     });
     if (!res.ok || !res.body) {
@@ -116,6 +123,7 @@ async function askModel({ key, models, messages, max, signal, quick }: Ask) {
       if (done) break;
       clearTimeout(timer); // model düşünüyor, süre yeniden başlar
       timer = setTimeout(() => slow.abort(), 40_000);
+      if (value.think) { onThink?.(value.think); continue; }
       head.push(value);
       if (value.text) return { status: 200, chunks: join(head, chunks) };
     }
@@ -124,6 +132,7 @@ async function askModel({ key, models, messages, max, signal, quick }: Ask) {
     console.error("model akışı başlamadı", e instanceof Error ? e.message : e);
   } finally {
     clearTimeout(timer);
+    clearTimeout(long);
   }
   return { status: 0 };
 }
@@ -133,7 +142,7 @@ async function* join(head: Chunk[], rest: AsyncGenerator<Chunk>) {
 }
 async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Chunk> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "", named = false, beat = 0;
+  let buffer = "", named = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -153,7 +162,7 @@ async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Ch
           yield { model: j.model };
         }
         const c = j.choices?.[0];
-        if (c?.delta?.reasoning && Date.now() - beat > 2000) { beat = Date.now(); yield {}; }
+        if (c?.delta?.reasoning) yield { think: String(c.delta.reasoning) };
         if (c?.delta?.content) yield { text: c.delta.content };
         if (c?.finish_reason === "length") yield { cut: true };
       }
@@ -167,7 +176,7 @@ async function askTwice(ask: Ask) {
   const first = await askModel(ask);
   if (first.chunks || first.status === 401 || first.status === 402 || ask.signal.aborted) return first;
   await new Promise((r) => setTimeout(r, 1500));
-  return await askModel({ ...ask, models: [...ask.models].reverse() });
+  return await askModel({ ...ask, quick: true, models: [...ask.models].reverse() });
 }
 async function whole(ask: Ask) {
   const r = await askModel(ask);
@@ -246,11 +255,12 @@ Deno.serve(async (req) => {
 
   const { data: rows } = await admin.from("messages").select("id, role, content, meta")
     .eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(HISTORY);
-  type Row = { id: string; role: string; content: string; meta?: { files?: { id: string }[]; cut?: boolean } };
+  type Row = { id: string; role: string; content: string; meta?: { files?: { id: string }[]; cut?: boolean } & Record<string, unknown> };
   const idsOf = (m: Row) => (m.meta?.files ?? []).map((f) => f.id);
   let past = ((rows ?? []) as Row[]).reverse();
   let stale: string[] = []; // yeniden yanıtta silinecek eski yanıt
   let partial = ""; // sürdürülecek yanıt
+  let before: Record<string, unknown> = {}; // sürdürülen yanıtın bilgileri (düşünce, kaynaklar) korunur
   let free = false; // sınıra takılan yanıtı sürdürmek hak harcamaz
   if (again) {
     const last = past.findLastIndex((m) => m.role === "user");
@@ -260,6 +270,7 @@ Deno.serve(async (req) => {
     stale = past.slice(last + 1).map((m) => m.id);
     if (extend) partial = past.at(-1)!.role === "assistant" ? past.at(-1)!.content : "";
     free = Boolean(partial) && past.at(-1)!.meta?.cut === true;
+    if (partial) { const { cut: _, ...rest } = past.at(-1)!.meta ?? {}; before = rest; }
     if (extend && !partial) return fail(400, "Sürdürülecek yanıt yok.");
     past = past.slice(0, last);
   }
@@ -278,34 +289,38 @@ Deno.serve(async (req) => {
 
   async function work(send: (event: Record<string, unknown>) => void) {
     let answer = partial, asked = false, done = false;
-    const meta: Record<string, unknown> = {};
+    const meta: Record<string, unknown> = { ...before };
     const giveUp = async (message: string) => {
       if (!free) await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
       send({ e: message });
     };
     try {
       // 5. Beceri, kişisel tercihler, proje, hafıza, dosyalar ve kaynaklar
-      const links = linksIn(content);
-      const sourceIds = [...new Set([...(links.length ? ["baglanti"] : []), ...wanted])];
-      if (sourceIds.length) send({ s: "Kaynaklar okunuyor" });
-      const everyFile = [...new Set([...fileIds, ...past.flatMap(idsOf)])];
-      const [{ data: profile }, { data: own }, { data: project }, { data: memories }, { data: sent }, { data: shared }, sources] = await Promise.all([
+      const [{ data: profile }, { data: own }] = await Promise.all([
         admin.from("profiles").select("full_name, settings").eq("id", userId).maybeSingle(),
         admin.from("skills").select("id, name, instructions").eq("user_id", userId),
+      ]);
+      const prefs = profile?.settings ?? {};
+      const off = strings(prefs.skillsOff, 80);
+      const lower = content.toLocaleLowerCase("tr");
+      const ready = input?.skill ? SKILLS.find((x) => x.id === input.skill) : pickSkill(content, off);
+      const mine = input?.skill ? (own ?? []).find((x) => x.id === input.skill) : (own ?? []).find((x) => lower.includes(x.name.toLocaleLowerCase("tr")));
+      const skill = mine ?? ready;
+      const traits = mine ? undefined : ready; // hazır becerinin özellikleri: kod, düşünme, arama
+      const coding = Boolean(traits?.coding);
+      const thinking = mode !== "kurul" && !extend && (mode === "derin" || Boolean(traits?.think));
+      const links = linksIn(content);
+      const searching = Boolean(traits?.web) && !extend && Boolean(env("TAVILY_API_KEY").trim());
+      const sourceIds = [...new Set([...(links.length ? ["baglanti"] : []), ...wanted, ...(searching ? ["web"] : [])])];
+      if (sourceIds.length) send({ s: "Kaynaklar okunuyor" });
+      const everyFile = [...new Set([...fileIds, ...past.flatMap(idsOf)])];
+      const [{ data: project }, { data: memories }, { data: sent }, { data: shared }, sources] = await Promise.all([
         conversation!.project_id ? admin.from("projects").select("name, instructions").eq("id", conversation!.project_id).eq("user_id", userId).maybeSingle() : { data: null },
         admin.from("memories").select("content").eq("user_id", userId).order("created_at").limit(100),
         everyFile.length ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).in("id", everyFile) : { data: [] },
         conversation!.project_id ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).eq("project_id", conversation!.project_id).limit(20) : { data: [] },
-        readSources(sourceIds, admin, userId, content),
+        readSources(sourceIds, admin, userId, content, searching),
       ]);
-      const prefs = profile?.settings ?? {};
-      const off = strings(prefs.skillsOff, 50);
-      const lower = content.toLocaleLowerCase("tr");
-      const skill = input?.skill
-        ? [...SKILLS, ...(own ?? [])].find((x) => x.id === input.skill)
-        : (own ?? []).find((x) => lower.includes(x.name.toLocaleLowerCase("tr"))) ?? pickSkill(content, off);
-      const coding = skill?.id === "kod" || skill?.id === "uygulama";
-
       const byId = new Map(((sent ?? []) as FileRow[]).map((f) => [f.id, f]));
       const current = fileIds.map((id) => byId.get(id)).filter((f): f is FileRow => Boolean(f));
       const texts: FileRow[] = [...new Set([...current, ...((shared ?? []) as FileRow[]), ...[...past].reverse().flatMap((m) => idsOf(m).map((id) => byId.get(id)).filter((f): f is FileRow => Boolean(f)))])].filter((f) => f.kind === "text");
@@ -337,7 +352,7 @@ Deno.serve(async (req) => {
       // Dışarıdan gelen metin varken hafızaya yazılmaz: bir sayfa veya e-posta hafızayı değiştiremesin
       const remember = prefs.memoryOff !== true && !sources.length && !documents.length && !pictures.size && !coding;
       const system = [
-        SYSTEM + STYLE[mode === "hizli" ? "hizli" : "derin"],
+        SYSTEM + STYLE[mode === "hizli" && !thinking ? "hizli" : "derin"],
         `Şu an: ${now}.`,
         profile?.full_name && `Kullanıcının adı: ${profile.full_name}.`,
         clip(prefs.about) && `Kullanıcının kendisi hakkında yazdıkları:\n${clip(prefs.about)}`,
@@ -368,8 +383,8 @@ Deno.serve(async (req) => {
 
       // 6. Model
       const chosen = CHOICES.find((c) => c.id === input?.model)?.slug;
-      const base = pictures.size ? MODELS.foto : coding ? MODELS.kod : mode === "hizli" ? MODELS.hizli : MODELS.derin;
-      const max = coding ? 24_000 : 9_000;
+      const base = pictures.size ? MODELS.foto : coding ? MODELS.kod : thinking || mode !== "hizli" ? MODELS.derin : MODELS.hizli;
+      const max = coding ? 24_000 : thinking ? 14_000 : 9_000;
       if (mode === "kurul") {
         const members = pictures.size ? MODELS.foto : MODELS.kurul;
         let ready = 0;
@@ -391,15 +406,24 @@ Deno.serve(async (req) => {
         });
       } else {
         send({ m: meta });
-        send({ s: coding ? "Kod yazılıyor" : "Düşünüyor" });
+        send({ s: coding && !thinking ? "Kod yazılıyor" : "Düşünüyor" });
       }
-      const result = await askTwice({ key, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: coding || mode !== "derin", signal: AbortSignal.any([stop.signal, late]) });
+      let thought = "", began = 0;
+      const onThink = thinking ? (t: string | null) => {
+        if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
+        if (thought.length < 12_000) { thought += t; send({ t }); }
+      } : undefined;
+      const result = await askTwice({ key, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
       if (!result.chunks) {
         return await giveUp(result.status === 429 ? "Yapay zeka şu an çok yoğun. Birkaç dakika sonra yeniden deneyin."
           : result.status === 402 ? "Yapay zeka hesabının bakiyesi bitti. Site yöneticisinin bakiye yüklemesi gerekiyor."
           : "Yapay zeka şu an yanıt vermiyor. Biraz sonra yeniden deneyin.");
       }
 
+      if (thought.trim()) {
+        meta.think = { text: thought.trim().slice(0, 12_000), seconds: Math.max(1, Math.round((Date.now() - began) / 1000)) };
+        send({ m: meta });
+      }
       const { error: saveError } = again
         ? await admin.from("messages").delete().in("id", stale)
         : await admin.from("messages").insert({

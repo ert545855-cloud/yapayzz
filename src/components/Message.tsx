@@ -1,4 +1,4 @@
-import { isValidElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
+import { isValidElement, memo, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { fenceHtml } from "../../supabase/functions/_shared/text.ts";
@@ -41,6 +41,19 @@ function Speak({ text }: { text: string }) {
   );
 }
 
+/** Modelin yanıttan önceki ham düşünceleri. Kapalı başlar. */
+export function Think({ text, seconds }: { text: string; seconds?: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!seconds && box.current) box.current.scrollTop = box.current.scrollHeight; }, [text, seconds]);
+  return (
+    <details className="think">
+      <summary><Icon name="brain" size={18} />{seconds ? `${seconds} saniye düşündü` : "Düşüncesini göster"}<Icon name="chevron" size={18} /></summary>
+      <small>Modelin ham notları. Çoğu zaman İngilizce olur ve son yanıttan farklı olabilir.</small>
+      <div ref={box} tabIndex={0}>{text}</div>
+    </details>
+  );
+}
+
 interface Props { role: "user" | "assistant"; content: string; meta?: Meta; live?: boolean; onAgain?: () => void; onMore?: () => void; onMemory?: () => void }
 
 export const Message = memo(function Message({ role, content, meta, live, onAgain, onMore, onMemory }: Props) {
@@ -55,6 +68,7 @@ export const Message = memo(function Message({ role, content, meta, live, onAgai
   return (
     <article className="msg-assistant">
       <span className="sr-only">Consilia: </span>
+      {meta?.think && <Think {...meta.think} />}
       {meta?.council && (
         <div className="council">
           <p><Icon name="council" size={18} />{meta.council.length} danışmanın görüşü</p>

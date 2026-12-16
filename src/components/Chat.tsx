@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SKILLS } from "../../supabase/functions/_shared/skills.ts";
+import { GROUPS, SKILLS } from "../../supabase/functions/_shared/skills.ts";
 import { inCode } from "../../supabase/functions/_shared/text.ts";
 import { takeGoogleReturn, type Backend, type Connections, type Conversation, type FileRef, type Message as Msg, type Meta, type Mode, type OwnSkill, type Profile, type Project, type Settings as Saved } from "../lib/backend.ts";
 import { save } from "../lib/blocks.ts";
@@ -12,16 +12,16 @@ import { Dialog } from "./Dialog.tsx";
 import { FileContext } from "./FileContext.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { Mark } from "./Mark.tsx";
-import { Message } from "./Message.tsx";
+import { Message, Think } from "./Message.tsx";
 import { ProjectForm, ProjectPage } from "./Projects.tsx";
 import { Settings } from "./Settings.tsx";
 import { Sidebar, useNarrow, type View } from "./Sidebar.tsx";
 import { Skills } from "./Skills.tsx";
 
-const STARTERS = ["gorsel", "video", "uygulama", "sunum", "tablo", "belge"];
+const STARTERS = ["gorsel", "video", "uygulama", "dusun", "arastirma", "sunum"];
 const MODES: [Mode, string, string, IconName][] = [
   ["hizli", "Hızlı", "Günlük sorular için", "bolt"],
-  ["derin", "Derin", "Karşılaştırma ve planlar için, daha ayrıntılı", "layers"],
+  ["derin", "Derin", "Önce uzun uzun düşünür, düşüncesini de gösterir. Daha yavaş", "brain"],
   ["kurul", "Danışma kurulu", "Üç model ayrı ayrı düşünür, tek karar çıkar. 4 mesaj hakkı kullanır", "council"],
 ];
 type Panel = { kind: "settings"; tab?: string } | { kind: "clear" } | { kind: "project"; target: Project | null } | { kind: "rename" | "delete" | "move" | "share"; target: Conversation } | null;
@@ -41,6 +41,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   const [loading, setLoading] = useState(false);
   const [live, setLive] = useState<string | null>(null); // null: yanıt beklenmiyor
   const [step, setStep] = useState("");
+  const [thought, setThought] = useState("");
   const [liveMeta, setLiveMeta] = useState<Meta>({});
   const [draft, setDraft] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -115,8 +116,8 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
   }, [modes]);
 
   const picks = useMemo<Pick[]>(() => [
-    ...own.map((s) => ({ ...s, icon: "spark" as IconName })),
-    ...SKILLS.map((s) => ({ id: s.id, name: s.name, description: s.description, icon: s.icon as IconName })),
+    ...own.map((s) => ({ ...s, icon: "spark" as IconName, group: "Sizin becerileriniz" })),
+    ...GROUPS.flatMap((group) => SKILLS.filter((s) => s.group === group).map((s) => ({ id: s.id, name: s.name, description: s.description, icon: s.icon as IconName, group }))),
   ], [own]);
   const skill = picks.find((s) => s.id === skillId) ?? null;
   const sources = useMemo(() => buildSources(apps), [apps]);
@@ -216,6 +217,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
     setMessages(again ? before.slice(0, -1) : [...before, question]);
     setLive(previous);
     setLiveMeta(how === "more" ? before.at(-1)!.meta ?? {} : {});
+    setThought("");
     setStep(how === "more" ? "Devam ediyor" : "Gönderiliyor");
     const picked = skillId;
     const inProject = projectId;
@@ -242,6 +244,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
         regenerate: how === "again" || undefined, extend: how === "more" || undefined,
       }, {
         onText: (full) => { answer = full; if (mine()) setLive(previous + full); },
+        onThink: (t) => { if (mine()) setThought(t); },
         onStatus: (s) => { if (mine()) setStep(s); },
         onMeta: (m) => { meta = m; if (mine()) setLiveMeta(m); },
       }, controller.signal);
@@ -423,6 +426,7 @@ export function Chat({ backend, look, onLook, onSignOut }: Props) {
                 ))}
                 {live && <BlockContext.Provider value={liveTools}><Message role="assistant" content={live} meta={liveMeta} live /></BlockContext.Provider>}
                 {live === "" && <div className="thinking" role="status"><Mark size={26} state="thinking" /><span>{step}</span></div>}
+                {live === "" && thought && <Think text={thought} />}
               </div>
             </div>
           )}

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { SKILLS, type Skill } from "../../supabase/functions/_shared/skills.ts";
+import { Fragment, useState } from "react";
+import { GROUPS, SKILLS, type Skill } from "../../supabase/functions/_shared/skills.ts";
 import type { OwnSkill } from "../lib/backend.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -49,16 +49,15 @@ export function Skills({ own, off, onToggle, onUse, onSave, onRemove }: Props) {
         ))}
       </ul>
 
-      <h2>Hazır beceriler</h2>
       {ready.length === 0 && <p className="muted empty">“{query}” ile eşleşen hazır beceri yok.</p>}
-      <ul className="tiles">
-        {ready.map((s) => (
+      {GROUPS.filter((g) => ready.some((s) => s.group === g)).map((g) => <Fragment key={g}><h2>{g}</h2><ul className="tiles">
+        {ready.filter((s) => s.group === g).map((s) => (
           <li key={s.id}>
             <button type="button" className="tile" onClick={() => setDetail(s)}><span className="tile-icon"><Icon name={s.icon as IconName} /></span><span><strong>{s.name}</strong><small>{s.description}</small></span></button>
             <button type="button" className="switch-button" role="switch" aria-checked={!off.includes(s.id)} aria-label={`${s.name}: kendiliğinden kullan`} title="Kendiliğinden kullan" onClick={() => onToggle(s.id)}><i className="switch-dot" /></button>
           </li>
         ))}
-      </ul>
+      </ul></Fragment>)}
 
       {detail && (
         <Dialog title={detail.name} onClose={() => setDetail(null)}>

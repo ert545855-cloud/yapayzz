@@ -12,7 +12,7 @@ export function keywords(q: string) {
   return [...new Set(q.replace(/https?:\/\/\S+/g, " ").toLocaleLowerCase("tr").replace(/[^\p{L}\p{N}\s-]/gu, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)))].slice(0, 5);
 }
 const get = async (url: string, init: RequestInit = {}) => {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(9000) });
+  const res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(9000) });
   if (res.status === 403 && url.includes("googleapis")) throw new Say("okuma izni verilmemiş, yeniden bağlanıp izni işaretleyin");
   if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
   return res;
@@ -186,12 +186,14 @@ async function doviz() {
 }
 
 const xml = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-async function web(q: string, topic = "general") {
+/** deep: araştırma becerisi için daha çok ve daha ayrıntılı sonuç (iki arama hakkı harcar) */
+async function web(q: string, topic = "general", deep = false) {
   const key = (Deno.env.get("TAVILY_API_KEY") ?? "").trim();
   if (!key) throw new Say("internet araması henüz kurulmadı");
   const j = await (await get("https://api.tavily.com/search", {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query: q.slice(0, 380), max_results: 6, topic }),
+    body: JSON.stringify({ query: q.slice(0, 380), max_results: deep ? 10 : 6, topic, ...(deep && { search_depth: "advanced" }) }),
+    ...(deep && { signal: AbortSignal.timeout(20_000) }),
   })).json();
   return (j.results ?? []).map((x: any) => `## ${x.title} (${x.url})${x.published_date ? `, ${x.published_date}` : ""}\n${(x.content ?? "").slice(0, 1000)}`).join("\n\n") || "Sonuç yok.";
 }
@@ -289,7 +291,7 @@ async function page(link: string): Promise<string> {
 
 export const linksIn = (q: string) => [...new Set(q.match(/https:\/\/[^\s<>"')\]]+/g) ?? [])].slice(0, 2).map((x) => x.replace(/[.,;:!?]+$/, ""));
 
-export async function readSources(ids: string[], db: SupabaseClient, user: string, q: string): Promise<Found[]> {
+export async function readSources(ids: string[], db: SupabaseClient, user: string, q: string, deep = false): Promise<Found[]> {
   const all: Record<string, [string, () => Promise<string>]> = {
     gmail: ["Gmail", () => gmail(db, user, q)],
     takvim: ["Google Takvim", () => takvim(db, user)],
@@ -299,7 +301,7 @@ export async function readSources(ids: string[], db: SupabaseClient, user: strin
     todoist: ["Todoist", () => todoist(db, user)],
     airtable: ["Airtable", () => airtable(db, user, q)],
     linear: ["Linear", () => linear(db, user)],
-    web: ["İnternet araması", () => web(q)],
+    web: ["İnternet araması", () => web(q, "general", deep)],
     haber: ["Haberler", () => haber(q)],
     hava: ["Hava durumu", () => hava(q)],
     kripto: ["Kripto fiyatları", () => kripto()],
@@ -312,7 +314,7 @@ export async function readSources(ids: string[], db: SupabaseClient, user: strin
   return await Promise.all([...new Set(ids)].filter((id) => Object.hasOwn(all, id)).map(async (id) => {
     const [name, run] = all[id];
     try {
-      return { id, name, ok: true, text: (await run()).slice(0, 9000) };
+      return { id, name, ok: true, text: (await run()).slice(0, deep && id === "web" ? 16_000 : 9000) };
     } catch (e) {
       console.error("kaynak okunamadı", id, e instanceof Error ? e.message : e);
       return { id, name, ok: false, text: e instanceof Say ? e.message : "şu an okunamadı" };

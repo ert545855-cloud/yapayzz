@@ -1,6 +1,27 @@
 // "Demoyu gez" modunun hazır yanıtları. Gerçek yapay zekaya bağlanmaz.
 const F = "```";
 const BY_SKILL: Record<string, string> = {
+  dusun: `Hemen dükkân tutmayın, önce dört hafta sonu küçük bir tezgâhla deneyin.
+
+- **Başabaş noktası yüksek:** aylık 70.000 TL gider ve bardak başına 45 TL kârla günde yaklaşık 60 bardak satmanız gerekir.
+- **En büyük risk kira:** satış düşse de kira aynı kalır.
+- **Deneme ucuz:** tezgâhta günde 40 bardağı geçerseniz talep var demektir.
+
+**Emin olmadığım:** gider ve kâr rakamları örnek. Sizin kira ve fiyatınızla sonuç değişir.`,
+  hata: `**Neden:** Listede 3 eleman var, döngü ise \`range(4)\` ile dördüncüyü de istiyor.
+
+**Düzeltme**
+
+${F}python
+# fiyatlar.py
+fiyatlar = [40, 55, 70]
+toplam = 0
+for fiyat in fiyatlar:
+    toplam += fiyat
+print("Toplam:", toplam)
+${F}
+
+**Nasıl kontrol edilir:** "Çalıştır" deyin, "Toplam: 165" yazmalı.`,
   gorsel: `${F}gorsel
 oran: yatay
 tarif: Cozy independent coffee shop storefront at dusk, warm amber light through large windows, wooden sign without letters, wet cobblestone street reflecting the glow, a bicycle leaning by the door, soft photographic style, wide angle, no text
@@ -161,6 +182,14 @@ Yorumdaki somut noktaya değinerek başla. Olumsuz yorumda önce sorunu kabul et
 ${F}
 
 Ekledikten sonra sohbette adını yazmanız yeterli.`,
+};
+
+export const DEMO_THINK = {
+  seconds: 14,
+  text: `Asıl soru kahve sevgisi değil, bu şehirde yeterli günlük müşteri olup olmadığı.
+Varsayım: kira 25.000 TL, bardak başına kâr 45 TL. Yalnızca kirayı çıkarmak için ayda 556, günde yaklaşık 21 bardak gerekir (26 iş günü).
+Personel ve faturalar 45.000 TL daha eklerse toplam 70.000 TL: ayda 1.556, günde 60 bardak.
+İlk düşüncem "açma" idi. Ama küçük başlarsa bu sayı düşer. Ucuz bir deneme var mı? Evet: hafta sonu tezgâhı.`,
 };
 
 export function demoReply(skill?: string): string {
