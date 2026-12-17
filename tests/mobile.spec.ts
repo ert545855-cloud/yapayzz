@@ -30,6 +30,14 @@ test("mobile demo: studio, project knowledge, memory and chart",async({page})=>{
  await page.getByRole("button",{name:"Sabitle",exact:true}).click();
  await expect(page.getByRole("button",{name:"Sabitlemeyi kaldır"})).toBeVisible();
  await screenshot(page,"memory");
+ await page.getByRole("button",{name:"Hafızayı düzenle"}).click();
+ await page.getByLabel("Bilgiyi düzenle").fill("Güncellenmiş tercih");
+ await page.getByLabel("Kategori").selectOption("work");
+ await page.getByRole("button",{name:"Kaydet",exact:true}).click();
+ await expect(page.getByText("Güncellenmiş tercih",{exact:false})).toBeVisible();
+ await page.getByLabel("Hafızada ara").fill("Güncellenmiş");
+ await expect(page.getByText("Güncellenmiş tercih",{exact:false})).toBeVisible();
+ await page.getByRole("button",{name:"Sil: Güncellenmiş tercih",exact:true}).click();
 });
 test("mobile mocked AI: consent, upload, queued result, admin metrics",async({page})=>{
  await page.goto("/tests/mobile-fixture.html");
@@ -40,6 +48,19 @@ test("mobile mocked AI: consent, upload, queued result, admin metrics",async({pa
  await expect(submit).toBeDisabled();
  await page.getByRole("checkbox").check();await expect(submit).toBeEnabled();await submit.click();
  await expect(page.getByAltText("AI düzenleme sonucu")).toBeVisible();await noOverflow(page);await screenshot(page,"media-result");
+ await page.getByRole("button",{name:"Nesne sil",exact:true}).first().click();
+ await page.getByLabel("Silinecek nesne").fill("Kırmızı çanta");
+ await page.getByRole("checkbox").check();
+ await page.getByRole("button",{name:"Nesne sil",exact:true}).last().click();
+ await expect(page.getByText("Nesne sil · Hazır",{exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Üretken video",exact:true}).first().click();
+ await page.getByLabel("Video tarifi").fill("A cinematic sunset.");
+ await page.getByLabel("Video oranı").selectOption("16:9");
+ await page.getByRole("checkbox").check();
+ await page.getByRole("button",{name:"Üretken video",exact:true}).last().click();
+ await expect(page.getByText("Üretken video · Hazır",{exact:true})).toBeVisible();
+ await expect(page.locator("video")).toBeVisible();
+ await screenshot(page,"video-result");
  await page.getByRole("button",{name:"Test yönetim paneli"}).click();
  await expect(page.getByText("Toplam hesap")).toBeVisible();await expect(page.getByText("openrouter",{exact:true})).toBeVisible();
  await noOverflow(page);await screenshot(page,"metrics");

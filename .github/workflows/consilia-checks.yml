@@ -24,7 +24,7 @@ jobs:
       - run: deno check supabase/functions/ai-studio/index.ts supabase/functions/chat/index.ts supabase/functions/media/index.ts
       - run: deno test supabase/functions/_shared/fal-webhook.test.ts
   mobile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
