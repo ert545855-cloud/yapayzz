@@ -7,11 +7,12 @@ import { savePdf } from "../lib/pdf.ts";
 import { BlockContext } from "./Blocks.tsx";
 import { VideoBlock } from "./Media.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { AiStudio, GlobalMetrics } from "./AiStudio.tsx";
 import { Mark } from "./Mark.tsx";
 
 export type SessionMetric = { ms: number; ok: boolean; kind: "quota" | "error" | "ok" | "empty" };
 type Item = { prompt: string; ratio: Ratio; date: string };
-type Tab = "create" | "gallery" | "edit" | "data" | "code" | "document" | "video";
+type Tab = "create" | "gallery" | "edit" | "data" | "code" | "document" | "video" | "ai";
 const cards: {id:string; title:string; info:string; icon:IconName; prompt:string}[] = [
  {id:"video",title:"Video animasyonu",info:"Sahne, geçiş ve fon müziği",icon:"video",prompt:"15 saniyelik dikey tanıtım animasyonu oluştur: "},
  {id:"sarki",title:"Müzik ve şarkı",info:"Beste, söz ve desteklenen ses üretimi",icon:"music",prompt:"Şu konuda özgün bir şarkı oluştur: "},
@@ -28,7 +29,7 @@ function readItems(key: string): Item[] { try { const a: unknown = JSON.parse(lo
 const errorText = (e:unknown) => e instanceof Error ? e.message : "İşlem tamamlanamadı.";
 export function Studio({backend,scope,onUse}:{backend:Backend;scope:string;onUse:(id:string,prompt?:string)=>void}) {
  const key = "consilia-studio-v1:" + scope;
- const [tab,setTab]=useState<Tab>("create");
+ const [tab,setTab]=useState<Tab>("ai");
  const [prompt,setPrompt]=useState("");
  const [style,setStyle]=useState("Doğal");
  const [ratio,setRatio]=useState<Ratio>("kare");
@@ -46,7 +47,7 @@ export function Studio({backend,scope,onUse}:{backend:Backend;scope:string;onUse
   catch(e){setProblem(errorText(e));}finally{running.current=false;setBusy(false);setStatus("");}}
  async function open(item:Item){if(running.current)return;running.current=true;setBusy(true);setProblem("");try{const saved=await backend.savedImage(item.prompt,item.ratio);if(!saved)throw new Error("Görsel artık bulunamıyor.");setPicture({url:saved.url,prompt:item.prompt,ratio:item.ratio});}catch(e){setProblem(errorText(e));}finally{running.current=false;setBusy(false);}}
  async function download(){if(!picture)return;try{const r=await fetch(picture.url);if(!r.ok)throw new Error("Görsel indirilemedi.");const blob=await r.blob();save("Consilia-gorsel."+(blob.type==="image/png"?"png":"jpg"),blob);}catch(e){setProblem(errorText(e));}}
- const tabs: [Tab,string,IconName][]=[["create","Üret","spark"],["gallery","Galeri","image"],["edit","Görsel düzenle","palette"],["data","Grafikler","chart"],["code","Kod alanı","code"],["document","Belge","doc"],["video","Animasyon","video"]];
+ const tabs: [Tab,string,IconName][]=[["ai","Üretken AI","spark"],["create","Üret","spark"],["gallery","Galeri","image"],["edit","Görsel düzenle","palette"],["data","Grafikler","chart"],["code","Kod alanı","code"],["document","Belge","doc"],["video","Animasyon","video"]];
  return <section className="studio-shell">
   <header className="studio-hero"><div><p className="studio-eyebrow">CONSILIA 2.0 · STUDIO</p><h1>Fikirden esere.</h1><p>Üret, düzenle, analiz et ve dışa aktar.</p></div><div className="studio-hero-mark"><Mark size={88}/></div></header>
   <nav className="studio-tabs" aria-label="Stüdyo araçları">{tabs.map(([id,label,icon])=><button key={id} type="button" aria-current={tab===id?"page":undefined} onClick={()=>{setTab(id);setProblem("");}}><Icon name={icon}/>{label}</button>)}</nav>
@@ -54,7 +55,7 @@ export function Studio({backend,scope,onUse}:{backend:Backend;scope:string;onUse
   {tab==="gallery"&&<div className="studio-panel"><h2>Görsel geçmişi</h2><p className="muted">Bu cihazda Studio ile oluşturduğun görsellerin listesi. Görsel sunucudan tekrar açılır.</p>{!items.length?<p className="muted">Henüz kaydedilmiş görsel yok.</p>:items.map(i=><div className="studio-history" key={i.ratio+"|"+i.prompt}><button disabled={busy} onClick={()=>open(i)}><Icon name="image"/><span>{i.prompt.slice(0,100)}<small>{i.ratio} · {new Date(i.date).toLocaleDateString("tr-TR")}</small></span></button><button className="icon-button" aria-label="Geçmişten kaldır" onClick={()=>setItems(old=>{const next=old.filter(x=>x!==i);try{localStorage.setItem(key,JSON.stringify(next));}catch{}return next;})}><Icon name="trash"/></button></div>)}</div>}
   {(tab==="create"||tab==="gallery")&&picture&&<div className="studio-panel"><img className="studio-image" src={picture.url} alt={picture.prompt} style={{aspectRatio:SIZE[picture.ratio].join("/")}}/><button className="button" onClick={download}><Icon name="download"/>Görseli indir</button></div>}
   {problem&&<p className="error" role="alert">{problem}</p>}
-  {tab==="edit"&&<ImageEditor/>}{tab==="data"&&<ChartEditor/>}{tab==="code"&&<CodeEditor/>}{tab==="document"&&<DocumentEditor/>}{tab==="video"&&<AnimationEditor backend={backend}/>}
+  {tab==="ai"&&<AiStudio backend={backend}/>} {tab==="edit"&&<ImageEditor/>}{tab==="data"&&<ChartEditor/>}{tab==="code"&&<CodeEditor/>}{tab==="document"&&<DocumentEditor/>}{tab==="video"&&<AnimationEditor backend={backend}/>}
  </section>;
 }
 function ImageEditor(){
@@ -94,5 +95,5 @@ export function StudioHealth({backend,plan,metrics,onRefresh}:{backend:Backend;p
  async function refresh(){setBusy(true);onRefresh();try{if(backend.demo){setStatus("Demo — gerçek sağlayıcı yok");return;}const r=await fetch(SUPABASE_URL+"/functions/v1/chat",{signal:AbortSignal.timeout(10000)});if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();setStatus(typeof j.yapay_zeka==="string"?j.yapay_zeka:"Bilinmiyor");setBackup(j.yedek_yapilandirildi===true?"Yapılandırılmış (test edilmedi)":j.yedek_yapilandirildi===false?"Kapalı":"Bilinmiyor");}catch(e){setStatus(errorText(e));}finally{setBusy(false);}}
  const sorted=metrics.map(m=>m.ms).sort((a,b)=>a-b);const p95=sorted.length?sorted[Math.ceil(sorted.length*.95)-1]:null;
  const data=[["İstek",metrics.length],["Başarı",metrics.length?Math.round(metrics.filter(m=>m.ok).length/metrics.length*100)+"%":"—"],["p95 süre",p95===null?"—":(p95/1000).toFixed(1)+" sn"],["Kota hatası",metrics.filter(m=>m.kind==="quota").length]];
- return <section className="studio-shell"><header className="studio-hero"><div><p className="studio-eyebrow">YÖNETİM · SİSTEM</p><h1>Sistem durumu</h1><p>Bu tarayıcı oturumundaki son 100 sohbet isteği. Küresel sunucu ölçümü değildir.</p></div><Mark size={64}/></header><div className="studio-grid">{data.map(([label,value])=><div className="studio-tile" key={label}><small>{label}</small><h2>{value}</h2></div>)}</div><div className="studio-panel"><h2>Sağlayıcı bağlantısı</h2><p>Birincil: {status}</p><p>Bağımsız yedek: {backup}</p><button className="button" disabled={busy} onClick={refresh}>{busy?"Kontrol ediliyor…":"Durumu kontrol et"}</button><p className="muted">Anahtar durumu, başarılı model yanıtı garantisi değildir.</p></div><div className="studio-panel"><h2>Kendi planın</h2><p>Mesaj: {plan.used.messages} / {plan.limits[plan.premium?"premium":"free"].messages}</p><p>Görsel: {plan.used.images} / {plan.limits[plan.premium?"premium":"free"].images}</p></div></section>;
+ return <section className="studio-shell"><header className="studio-hero"><div><p className="studio-eyebrow">YÖNETİM · SİSTEM</p><h1>Sistem durumu</h1><p>Bu tarayıcı oturumundaki son 100 sohbet isteği. Küresel sunucu ölçümü değildir.</p></div><Mark size={64}/></header><GlobalMetrics backend={backend}/><div className="studio-grid">{data.map(([label,value])=><div className="studio-tile" key={label}><small>{label}</small><h2>{value}</h2></div>)}</div><div className="studio-panel"><h2>Sağlayıcı bağlantısı</h2><p>Birincil: {status}</p><p>Bağımsız yedek: {backup}</p><button className="button" disabled={busy} onClick={refresh}>{busy?"Kontrol ediliyor…":"Durumu kontrol et"}</button><p className="muted">Anahtar durumu, başarılı model yanıtı garantisi değildir.</p></div><div className="studio-panel"><h2>Kendi planın</h2><p>Mesaj: {plan.used.messages} / {plan.limits[plan.premium?"premium":"free"].messages}</p><p>Görsel: {plan.used.images} / {plan.limits[plan.premium?"premium":"free"].images}</p></div></section>;
 }

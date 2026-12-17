@@ -35,6 +35,9 @@ export function ProjectPage({ backend, project, chats, onEdit, onOpen, onNew }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const picker = useRef<HTMLInputElement>(null);
+  const [noteTitle,setNoteTitle]=useState("");
+  const [noteBody,setNoteBody]=useState("");
+  const [search,setSearch]=useState("");
   useEffect(() => {
     let on = true;
     setFiles(null);
@@ -60,11 +63,14 @@ export function ProjectPage({ backend, project, chats, onEdit, onOpen, onNew }: 
         <div><h1>{project.name}</h1><p className="muted">{project.instructions || "Henüz proje talimatı yok. Düzenleyip bu projedeki tüm sohbetlerde geçerli olacak bilgileri yazın."}</p></div>
         <div className="page-actions"><button type="button" className="button secondary" onClick={onEdit}><Icon name="edit" />Düzenle</button><button type="button" className="button" onClick={onNew}><Icon name="compose" />Sohbet aç</button></div>
       </header>
-      <h2>Dosyalar</h2>
-      <p className="muted">Bu projedeki her sohbet bu dosyaları bilir.</p>
+      <h2>Proje bilgi bankası</h2>
+      <p className="muted">Metin dosyaları ilgili bölümlere ayrılır; sohbet sırasında soruyla eşleşen bölümler kullanılır. Yalnızca bu projeye özeldir.</p>
+      <form className="studio-panel" onSubmit={async e=>{e.preventDefault();if(busy||!noteTitle.trim()||!noteBody.trim())return;setBusy(true);setError("");try{const row=await backend.addFile({name:noteTitle.trim()+".txt",kind:"text",content:noteBody.trim()},project.id);setFiles(old=>[...(old??[]),row]);setNoteTitle("");setNoteBody("");}catch(e){setError(e instanceof Error?e.message:"Not kaydedilemedi.");}finally{setBusy(false);}}}>
+       <h3>Bilgi notu ekle</h3><label className="field">Not adı<input required maxLength={100} value={noteTitle} onChange={e=>setNoteTitle(e.target.value)}/></label><label className="field">Proje bilgisi<textarea required rows={5} maxLength={20000} value={noteBody} onChange={e=>setNoteBody(e.target.value)}/></label><button className="button" disabled={busy||!noteTitle.trim()||!noteBody.trim()}>Bilgi bankasına kaydet</button></form>
+      <label className="field">Dosyalarda ara<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Dosya adı"/></label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="files project-files">
-        {files?.map((f) => (
+        {files?.filter(f=>f.name.toLocaleLowerCase("tr").includes(search.toLocaleLowerCase("tr"))).map((f) => (
           <span key={f.id} className="file"><Icon name={f.kind === "image" ? "image" : "doc"} size={18} /><span>{f.name}</span>
             <button type="button" aria-label={`${f.name} dosyasını sil`} onClick={async () => { try { await backend.removeFile(f); setFiles((x) => x!.filter((y) => y.id !== f.id)); } catch (e) { setError(e instanceof Error ? e.message : "Silinemedi."); } }}><Icon name="close" size={16} /></button></span>
         ))}
