@@ -53,7 +53,7 @@ const CHOICES = [
   ...env("EK_MODELLER").split(",").map((x) => x.split("=").map((y) => y.trim())).filter((x) => x.length === 2 && x[1])
     .map(([name, slug], i) => ({ id: `ek${i + 1}`, name, about: "", slug, premium: true })),
 ];
-const nameOf = (slug: string) => slug === "groq-backup" ? "Consilia · Groq" : slug.startsWith("google/gemma-4-26b") ? "Consilia Nota" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
+const nameOf = (slug: string) => slug === "groq-backup" ? "Consilia · Groq" : slug === "cloudflare-backup" ? "Consilia Nota" : slug.startsWith("google/gemma-4-26b") ? "Consilia Nota" : CHOICES.find((c) => c.slug.replace(":free", "") === slug.replace(/:free$/, "").replace(/-20\d{6}$/, ""))?.name ?? "Consilia";
 const isFree = Object.values(MODELS).flat().every((m) => m.endsWith(":free") || m === "openrouter/free");
 
 const SYSTEM = env("SYSTEM_PROMPT") || `Sen Consilia'sın: her konuda yardımcı olan, sıcak ve zeki bir Türkçe asistan.
@@ -226,7 +226,8 @@ async function* modelStream(body: ReadableStream<Uint8Array>,userId:string,provi
           yield { model: j.model };
         }
         const c = j.choices?.[0];
-        if (c?.delta?.reasoning) yield { think: String(c.delta.reasoning) };
+        const thought = c?.delta?.reasoning ?? c?.delta?.reasoning_content;
+        if (thought) yield { think: String(thought) };
         if (c?.delta?.content) {produced=true;yield { text: c.delta.content };}
         if (c?.finish_reason === "length") yield { cut: true };
       }
@@ -277,9 +278,57 @@ async function askOpenRouter(ask: Ask): Promise<AskResult> {
 // No user key or prompt is written to logs. The administrator controls provider spend.
 const backupReady = () => env("AI_BACKUP_ENABLED") === "true" && Boolean(env("GROQ_API_KEY").trim() && env("GROQ_MODEL").trim());
 let backupUntil = 0;
+// Site sahibinin kendi Cloudflare hesabı (ses ve görselde zaten kullanılıyor). Anahtarlar sunucuda kalır,
+// istem kaydedilmez. OpenRouter yanıt veremezse metin ve fotoğraflı istekler buradan yanıtlanır.
+const CF_TEXT = () => env("CF_MODEL").trim() || "@cf/openai/gpt-oss-120b";
+const CF_PHOTO = () => env("CF_MODEL_FOTO").trim() || "@cf/google/gemma-4-26b-a4b-it";
+const cloudflareReady = () => env("CF_BACKUP") !== "false" && Boolean(env("CLOUDFLARE_ACCOUNT_ID").trim() && env("CLOUDFLARE_API_TOKEN").trim());
+let cloudflareUntil = 0;
+async function askCloudflare(ask: Ask): Promise<AskResult | null> {
+  if (!cloudflareReady() || cloudflareUntil > Date.now() || ask.signal.aborted) return null;
+  const started = Date.now();
+  const model = JSON.stringify(ask.messages).includes('"image_url"') ? CF_PHOTO() : CF_TEXT();
+  const slow = new AbortController();
+  let timer = setTimeout(() => slow.abort(), 40_000);
+  try {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env("CLOUDFLARE_ACCOUNT_ID").trim()}/ai/v1/chat/completions`, {
+      method: "POST", signal: AbortSignal.any([ask.signal, slow.signal]),
+      headers: { Authorization: "Bearer " + env("CLOUDFLARE_API_TOKEN").trim(), "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: ask.messages, stream: true, max_tokens: Math.min(ask.max, 12_000) }),
+    });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      cloudflareUntil = Date.now() + (res.status === 429 ? 300_000 : 30_000);
+      console.warn("cloudflare yedek yanıt vermedi", res.status);
+      await recordMetric(admin, ask.userId, { kind: "provider_attempt", provider: "cloudflare", model, status: res.status === 429 ? "quota" : "error", duration_ms: Date.now() - started });
+      return null;
+    }
+    const stream = modelStream(res.body, ask.userId, "cloudflare", model, started);
+    const head: Chunk[] = [];
+    ask.onThink?.(null);
+    for (;;) {
+      const next = await stream.next();
+      if (next.done) return null;
+      clearTimeout(timer);
+      timer = setTimeout(() => slow.abort(), 40_000);
+      if (next.value.think) { ask.onThink?.(next.value.think); continue; }
+      head.push(next.value.model ? { model: "cloudflare-backup" } : next.value);
+      if (next.value.text) { console.log("yanıtı Cloudflare yedeği verdi"); return { status: 200, chunks: join(head, stream) }; }
+    }
+  } catch (e) {
+    cloudflareUntil = Date.now() + 15_000;
+    console.warn("cloudflare yedek hatası", e instanceof Error ? e.message : e);
+    return null;
+  } finally { clearTimeout(timer); }
+}
 async function askTwice(ask: Ask): Promise<AskResult> {
   const primary = await askOpenRouter(ask);
-  if (primary.chunks || ask.signal.aborted || !ask.independent || !backupReady() || backupUntil > Date.now()) return primary;
+  if (primary.chunks || ask.signal.aborted) return primary;
+  if ([0, 408, 429, 500, 502, 503, 504].includes(primary.status)) {
+    const cf = await askCloudflare(ask);
+    if (cf) return cf;
+  }
+  if (ask.signal.aborted || !ask.independent || !backupReady() || backupUntil > Date.now()) return primary;
   if (![0, 408, 429, 500, 502, 503, 504].includes(primary.status)) return primary;
   if (ask.messages.some((m) => typeof (m as {content?: unknown}).content !== "string" || /<(?:kaynak|dosya)\b/i.test(String((m as {content?: unknown}).content)))) return primary;
   try {
@@ -369,7 +418,7 @@ const safe = (s: string) => s.replaceAll(/<\/(kaynak|dosya)/g, "< /$1");
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  if (req.method === "GET") return json({ yapay_zeka: await aiStatus(), modeller: CHOICES.map(({ slug: _, ...c }) => c), yedek_yapilandirildi: backupReady() });
+  if (req.method === "GET") return json({ yapay_zeka: await aiStatus(), modeller: CHOICES.map(({ slug: _, ...c }) => c), yedek_yapilandirildi: backupReady() || cloudflareReady(), cloudflare_yedek: cloudflareReady() });
   if (req.method !== "POST") return fail(405, "Bu adres yalnızca mesaj göndermek içindir.");
 
   // 1. Kimlik: oturum jetonunu Supabase'e doğrulat
