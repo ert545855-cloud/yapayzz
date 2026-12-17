@@ -12,6 +12,7 @@ import { linksIn, autoSources, readSources } from "./sources.ts";
 import { recordMetric, type Metric } from "../_shared/telemetry.ts";
 import { rankMemories } from "../_shared/relevance.ts";
 import { isTable, tablesOf } from "../_shared/tables.ts";
+import { arrange, keyOf, routing, selfCare, type Lane } from "../_shared/growth.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -427,6 +428,9 @@ Deno.serve(async (req) => {
   const { data: auth, error: authError } = await admin.auth.getUser(token);
   if (authError || !auth.user) return fail(401, "Oturumun süresi doldu. Yeniden giriş yapın.");
   const userId = auth.user.id;
+  // Kendi kendine gelişme işleri (model keşfi, sıralama, haftalık değerlendirme) zamanı geldiyse arkada çalışır
+  // deno-lint-ignore no-explicit-any
+  (globalThis as any).EdgeRuntime?.waitUntil(selfCare(admin));
   const requestStarted=Date.now();
   const requestMetric=(status:Metric["status"])=>recordMetric(admin,userId,{kind:"chat",provider:"consilia",status,duration_ms:Date.now()-requestStarted});
 
@@ -506,6 +510,7 @@ Deno.serve(async (req) => {
   async function work(send: (event: Record<string, unknown>) => void) {
     const answerId = crypto.randomUUID(); // geri bildirim bu kimliğe bağlanır
     let answer = partial, asked = false, done = false, failed=false;
+    let lane: Lane | null = null, realModel = "", askedAt = 0; // hangi model, hangi işte, ne kadar sürede yanıtladı
     const meta: Record<string, unknown> = { ...before };
     const tell = () => send({ m: { ...meta, id: answerId } });
     const giveUp = async (message: string) => {
@@ -634,6 +639,11 @@ Deno.serve(async (req) => {
       const chosen = wish?.slug;
       const base = pictures.size ? MODELS.foto : tables.length && !coding ? MODELS.kod : coding ? (thinking ? MODELS.kodDerin : MODELS.kod) : thinking || mode !== "hizli" ? MODELS.derin : MODELS.hizli;
       const max = coding ? 24_000 : thinking ? 14_000 : 9_000;
+      // Otomatik modda kod, genel sohbet ve fotoğraf için en başarılı modeller öne alınır (düşünme modları sabit kalır)
+      lane = mode === "kurul" ? null : base === MODELS.foto ? "foto" : base === MODELS.kod ? "kod" : base === MODELS.hizli ? "genel" : null;
+      const pinned = lane && env(lane === "foto" ? "MODEL_FOTO" : lane === "kod" ? "MODEL_KOD" : "MODEL_HIZLI"); // yönetici elle seçtiyse dokunulmaz
+      const lineup = lane && !pinned ? arrange(lane, base, await routing(admin).catch(() => ({ pool: [], scores: [], at: 0 }))) : { models: base };
+      if (lineup.trial) console.log("yeni model deneniyor:", lineup.trial);
       if (mode === "kurul") {
         const members = pictures.size ? MODELS.foto : MODELS.kurul;
         let ready = 0;
@@ -662,7 +672,8 @@ Deno.serve(async (req) => {
         if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
         if (thought.length < 12_000) { thought += t; send({ t }); }
       } : undefined;
-      const ask = () => askTwice({ key, userId, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      const ask = () => askTwice({ key, userId, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...lineup.models] : lineup.models, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      askedAt = Date.now();
       let result = await ask();
       if (result.chunks && canSearch) {
         const first = await searchFirst(result.chunks);
@@ -674,6 +685,7 @@ Deno.serve(async (req) => {
           messages[0] = { role: "system", content: write(false) };
           tell();
           send({ s: "Sonuçlar okunuyor" });
+          askedAt = Date.now();
           result = await ask();
         } else result = { ...result, chunks: first.chunks };
       }
@@ -706,7 +718,7 @@ Deno.serve(async (req) => {
       let first = Boolean(partial);
       for await (const c of result.chunks) {
         if (first && c.text) { first = false; c.text = c.text.replace(/^\s*```[a-z]*\n/i, ""); }
-        if (c.model) meta.model = nameOf(c.model);
+        if (c.model) { meta.model = nameOf(c.model); realModel = c.model; }
         if (c.cut) meta.cut = true;
         if (c.text) out(filter.push(c.text));
       }
@@ -737,6 +749,11 @@ Deno.serve(async (req) => {
         if (!done) meta.cut = true;
         const { error } = await admin.from("messages").insert({ id: answerId, conversation_id: conversationId, role: "assistant", content: answer.trimEnd(), meta });
         if (error) {failed=true;console.error("yanıt kaydedilemedi", error.message);}
+        // Puanlama için: seçilen modelle (elle seçilmediyse) verilen yanıtlar kaydedilir. Metin kaydedilmez.
+        else if (lane && done && !wish && realModel && !realModel.endsWith("-backup") && askedAt) {
+          const { error: e2 } = await admin.from("answer_models").insert({ message_id: answerId, model: keyOf(realModel).slice(0, 160), category: lane, ms: Math.min(600_000, Date.now() - askedAt) });
+          if (e2) console.warn("yanıt modeli kaydedilemedi", e2.code);
+        }
       }
       await requestMetric(failed?"error":done&&answer.trim()?"ok":answer.trim()?"partial":"error");
     }

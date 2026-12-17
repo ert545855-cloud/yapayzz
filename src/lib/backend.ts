@@ -38,6 +38,14 @@ export interface Board {
   notes: { reason: string; note: string; skill: string | null; created_at: string }[];
   rules: { id: string; rule: string; why: string; status: "pending" | "active" }[];
   waiting: number; enough: number;
+  growth?: Growth | null;
+}
+/** Kendi kendine gelişme özeti: ücretsiz model havuzu, kategori liderleri ve arka plan işleri. */
+export interface Growth {
+  on: boolean; total: number; vision: number;
+  newest: { name: string; at: string }[];
+  lanes: { lane: "genel" | "kod" | "foto"; top: { model: string; score: number; answers: number; up: number; down: number; ms: number }[]; trying: number }[];
+  tasks: Record<string, { at: string | null; note: Record<string, unknown> }>;
 }
 export interface Member { email: string; until: string | null }
 export interface Project { id: string; name: string; instructions: string }

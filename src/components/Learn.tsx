@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Backend, Board } from "../lib/backend.ts";
+import type { Backend, Board, Growth } from "../lib/backend.ts";
 import { Icon } from "./Icon.tsx";
 import { dateOf } from "./Plans.tsx";
 
@@ -48,6 +48,8 @@ export function Learn({ backend }: { backend: Backend }) {
           <input value={rule} maxLength={240} onChange={(e) => setRule(e.target.value)} placeholder="Kendi kuralınızı yazın" aria-label="Yeni kural" /><button className="act main" disabled={!rule.trim() || !!busy}>Ekle</button>
         </form>
 
+        {data.growth && <Models growth={data.growth} />}
+
         <h2>Beceri karnesi</h2>
         {!data.skills.length ? <p className="muted">Henüz oy yok. Yanıtların altındaki beğeni düğmeleriyle dolacak.</p> : (
           <div className="table-wrap"><table><thead><tr><th>Beceri</th><th>Beğenilen</th><th>Beğenilmeyen</th></tr></thead><tbody>
@@ -60,6 +62,33 @@ export function Learn({ backend }: { backend: Backend }) {
         ))}</ul></>}
       </>}
     </div>
+  );
+}
+
+const LANES = { genel: "Genel sohbet", kod: "Kod ve tablo", foto: "Fotoğraf" } as const;
+const when = (at?: string | null) => at ? dateOf(at) : "henüz çalışmadı";
+
+/** Kendi kendine gelişme: hangi ücretsiz modeller var, hangisi hangi işte önde, işler en son ne zaman çalıştı. */
+function Models({ growth }: { growth: Growth }) {
+  const scan = growth.tasks.kesif, week = growth.tasks.haftalik;
+  const added = (scan?.note?.added as string[] | undefined)?.length ?? 0, removed = (scan?.note?.removed as string[] | undefined)?.length ?? 0;
+  return (
+    <>
+      <h2>Modeller</h2>
+      {!growth.on ? <p className="muted">Kendi kendine gelişme kapalı. Açmak için Secrets bölümünden KENDINI_GELISTIR ayarını silin.</p> : <>
+        <p className="muted">
+          Consilia her gün ücretsiz modelleri tarar, yenileri ekler, kaldırılanları çıkarır. Şu an {growth.total} model kullanılabilir, {growth.vision} tanesi fotoğraf okuyabiliyor.
+          {" "}Son tarama: {when(scan?.at)}{scan?.at && (added || removed) ? `, ${added} yeni, ${removed} kaldırıldı` : ""}.
+          {" "}Haftalık değerlendirme: {when(week?.at)}.
+        </p>
+        <div className="table-wrap"><table><thead><tr><th>İş</th><th>Öndeki model</th><th>Puan</th><th>Yanıt</th><th>Beğeni</th></tr></thead><tbody>
+          {growth.lanes.map((l) => l.top.length ? l.top.slice(0, 3).map((m, i) => (
+            <tr key={l.lane + m.model}><td>{i === 0 ? LANES[l.lane] : ""}</td><td>{m.model}</td><td>{m.score}</td><td>{m.answers}</td><td>{m.up} / {m.down}</td></tr>
+          )) : <tr key={l.lane}><td>{LANES[l.lane]}</td><td colSpan={4} className="muted">Puan için en az 5 yanıt gerekiyor{l.trying ? `, ${l.trying} model deneniyor` : ""}.</td></tr>)}
+        </tbody></table></div>
+        {growth.newest.length > 0 && <p className="muted">Son eklenenler: {growth.newest.map((n) => n.name).join(", ")}</p>}
+      </>}
+    </>
   );
 }
 
