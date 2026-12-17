@@ -100,7 +100,7 @@ export function Settings(p: Props) {
             <div><span><strong>{p.demo ? "Demo modu" : "E-posta"}</strong><small>{p.me.email}</small></span></div>
             <div><span><strong>Plan</strong><small>{!p.plan ? "…" : !p.plan.premium ? "Ücretsiz" : p.plan.until ? `Premium, ${dateOf(p.plan.until)} gününe kadar` : "Premium, süresiz"}</small></span><button type="button" className="act" onClick={p.onPlans}>Planları gör</button></div>
             {isApple && <div><span><strong>Siri ile aç</strong><small>Kestirmeler uygulamasında yeni kestirme yapın, "URL'leri Aç" eylemini ekleyip {location.origin}/?konus=1 yazın ve adını Consilia koyun. Sonra "Hey Siri, Consilia" deyin.</small></span></div>}
-            <div><span><strong>Modeller hakkında</strong><small>Consilia modelleri, başka şirketlerin yapay zeka modelleri üzerinde çalışır. Yazdıklarınız yanıt için onlara iletilir.</small></span></div>
+            <div><span><strong>Modeller hakkında</strong><small>Consilia modelleri, başka şirketlerin yapay zeka modelleri üzerinde çalışır. Yazdıklarınız yanıt için onlara iletilir. Otomatik modda yapılandırılmışsa OpenRouter yerine Groq metin sağlayıcısı kullanılabilir.</small></span></div>
             <div><span><strong>{p.demo ? "Demodan çık" : "Bu cihazdan çık"}</strong><small>{p.demo ? "Demo verileri silinir." : "Sohbetleriniz hesabınızda kalır."}</small></span><button type="button" className="act" onClick={p.onSignOut}><Icon name="logout" size={18} />Çıkış yap</button></div>
           </div>}
           {state && state !== "…" && <p className="notice" role="status">{state}</p>}

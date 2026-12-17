@@ -51,7 +51,7 @@ function readable(color: string, on: string, ink: string, min: number) {
 }
 
 export const currentTheme = (look: Look): Theme =>
-  THEMES.find((t) => t.id === look.theme) ?? THEMES[matchMedia("(prefers-color-scheme: light)").matches ? 1 : 0];
+  THEMES.find((t) => t.id === look.theme) ?? THEMES[matchMedia("(prefers-color-scheme: light)").matches ? 3 : 2];
 
 export function applyLook(look: Look, save = true) {
   const t = currentTheme(look);
