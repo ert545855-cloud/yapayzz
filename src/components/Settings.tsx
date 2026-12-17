@@ -113,6 +113,8 @@ export function Settings(p: Props) {
 function MemoryTab({ backend, off, noFix, noAuto, onSwitch }: { backend: Backend; off: boolean; noFix: boolean; noAuto: boolean; onSwitch: (change: Saved) => Promise<void> }) {
   const [list, setList] = useState<Memory[] | null>(null);
   const [text, setText] = useState("");
+  const [query,setQuery]=useState("");
+  const [edit,setEdit]=useState<Memory|null>(null);
   const [error, setError] = useState("");
   const run = async (work: () => Promise<void>) => { setError(""); try { await work(); } catch (e) { setError(e instanceof Error ? e.message : "Tamamlanamadı."); } };
   useEffect(() => { run(async () => setList(await backend.memories())); }, [backend]);
@@ -129,7 +131,10 @@ function MemoryTab({ backend, off, noFix, noAuto, onSwitch }: { backend: Backend
       </form>
       {error && <p className="error" role="alert">{error}</p>}
       {list?.length === 0 && <p className="muted">Henüz kayıtlı bilgi yok.</p>}
-      <ul className="plain-list">{list?.map((m) => <li key={m.id}><span>{m.content}</span><button type="button" className="act bare" aria-label={`Sil: ${m.content}`} onClick={() => run(async () => { await backend.removeMemory(m.id); setList((l) => l!.filter((x) => x.id !== m.id)); })}><Icon name="trash" size={18} /></button></li>)}</ul>
+      <label className="field">Hafızada ara<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Bilgi veya kategori ara"/></label>
+      <p className="muted">Sabitlenen bilgiler önceliklidir. Proje sohbetleri kişisel hafızaya otomatik kayıt yapmaz.</p>
+      {edit&&<form className="stack" onSubmit={e=>{e.preventDefault();run(async()=>{if(!backend.updateMemory||!edit.content.trim())return;const saved=await backend.updateMemory(edit.id,{content:edit.content.trim(),pinned:edit.pinned??false,category:edit.category??"general"});setList(old=>old?.map(x=>x.id===saved.id?saved:x)??[]);setEdit(null);});}}><label className="field">Bilgiyi düzenle<textarea maxLength={300} value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/></label><label className="field">Kategori<select value={edit.category??"general"} onChange={e=>setEdit({...edit,category:e.target.value})}><option value="general">Genel</option><option value="preference">Tercih</option><option value="work">İş</option><option value="personal">Kişisel</option></select></label><div className="actions"><button type="button" className="act" onClick={()=>setEdit(null)}>Vazgeç</button><button className="button" disabled={!edit.content.trim()}>Kaydet</button></div></form>}
+      <ul className="plain-list memory-list">{list?.filter(m=>(m.content+" "+(m.category??"")).toLocaleLowerCase("tr").includes(query.toLocaleLowerCase("tr"))).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)).map((m) => <li key={m.id}><span>{m.pinned?"📌 ":""}{m.content}<small>{({general:"Genel",preference:"Tercih",work:"İş",personal:"Kişisel"} as Record<string,string>)[m.category??"general"]}</small></span>{backend.updateMemory&&<><button type="button" className="act" aria-label={m.pinned?"Sabitlemeyi kaldır":"Sabitle"} onClick={()=>run(async()=>{const saved=await backend.updateMemory!(m.id,{pinned:!m.pinned});setList(old=>old?.map(x=>x.id===m.id?saved:x)??[]);})}>{m.pinned?"Çöz":"Sabitle"}</button><button type="button" className="act bare" aria-label="Hafızayı düzenle" onClick={()=>setEdit({...m})}><Icon name="edit" size={18}/></button></>}<button type="button" className="act bare" aria-label={`Sil: ${m.content}`} onClick={() => run(async () => { await backend.removeMemory(m.id); setList((l) => l!.filter((x) => x.id !== m.id)); })}><Icon name="trash" size={18} /></button></li>)}</ul>
     </div>
   );
 }

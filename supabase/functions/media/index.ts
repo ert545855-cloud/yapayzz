@@ -2,6 +2,7 @@
 // Ses gönderilirse (Content-Type: audio/wav) Cloudflare Whisper ile yazıya çevirir; ses saklanmaz.
 // Görsel kullanıcının özel klasörüne kaydedilir.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { recordMetric } from "../_shared/telemetry.ts";
 import { planOf, SONGS } from "../_shared/plan.ts";
 
 const CORS = {
@@ -95,9 +96,15 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: auth } = token && req.method === "POST" ? await admin.auth.getUser(token) : { data: { user: null } };
   if (!auth.user) return reply({ error: "Oturumun süresi doldu. Yeniden giriş yapın." }, 401);
-  if (req.headers.get("Content-Type")?.startsWith("audio/")) return await transcribe(req, auth.user.id);
+  const start=Date.now(),userId=auth.user.id;
+  const measured=async(kind:string,provider:string,fn:()=>Promise<Response>)=>{
+    try{ const res=await fn(); await recordMetric(admin,userId,{kind,provider,status:res.ok?"ok":res.status===429?"quota":"error",duration_ms:Date.now()-start});return res; }
+    catch{await recordMetric(admin,userId,{kind,provider,status:"error",duration_ms:Date.now()-start});return reply({error:"Medya işlemi tamamlanamadı."},500);}
+  };
+  if (req.headers.get("Content-Type")?.startsWith("audio/")) return measured("voice","cloudflare",()=>transcribe(req,userId));
   const input = await req.json().catch(() => ({}));
-  if (input.action === "song") return await sing(input, auth.user.id);
+  if (input.action === "song") return measured("song","cloudflare",()=>sing(input,userId));
+  return measured("image","cloudflare/pollinations",async()=>{
   const prompt = String(input.prompt ?? "").trim().slice(0, 1500);
   const path = `${auth.user.id}/uretim/${String(input.key ?? "")}.jpg`;
   if (!prompt || !/^[a-f0-9]{16}-\d{1,3}$/.test(String(input.key))) return reply({ error: "Görsel tarifi eksik." }, 400);
@@ -117,4 +124,5 @@ Deno.serve(async (req) => {
   const { error: saveError } = await admin.storage.from("dosyalar").upload(path, bytes, { contentType: type, upsert: true });
   if (saveError) { console.error("görsel kaydedilemedi", saveError.message); return reply({ error: "Görsel kaydedilemedi. Yeniden deneyin." }, 500); }
   return reply({ path });
+  });
 });

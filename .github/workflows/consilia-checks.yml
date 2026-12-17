@@ -2,7 +2,7 @@ name: Consilia checks
 on:
   pull_request:
   push:
-    branches: [feature/consilia-2-workspace]
+    branches: [feature/consilia-2-workspace, feature/consilia-ai-engine]
 permissions:
   contents: read
 jobs:
@@ -17,3 +17,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node tests/db/migration.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - run: deno check supabase/functions/ai-studio/index.ts supabase/functions/chat/index.ts supabase/functions/media/index.ts
+      - run: deno test supabase/functions/_shared/fal-webhook.test.ts
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:mobile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-test-evidence
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

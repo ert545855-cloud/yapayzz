@@ -41,7 +41,7 @@ export interface Board {
 }
 export interface Member { email: string; until: string | null }
 export interface Project { id: string; name: string; instructions: string }
-export interface Memory { id: string; content: string }
+export interface Memory { id: string; content: string; pinned?: boolean; category?: string; updated_at?: string }
 export interface Shared { title: string; created_at: string; messages: { role: "user" | "assistant"; content: string }[] }
 export interface Message { id: string; role: "user" | "assistant"; content: string; meta?: Meta; vote?: number }
 export interface OwnSkill { id: string; name: string; description: string; instructions: string }
@@ -94,6 +94,8 @@ export interface Backend {
   memories(): Promise<Memory[]>;
   addMemory(content: string): Promise<Memory>;
   removeMemory(id: string): Promise<void>;
+  updateMemory?(id: string, change: Partial<Pick<Memory,"content"|"pinned"|"category">>): Promise<Memory>;
+  aiStudio?<T>(action: string, input?: Record<string, unknown>): Promise<T>;
   shareToken(conversationId: string): Promise<string | null>;
   share(conversationId: string): Promise<string>;
   unshare(conversationId: string): Promise<void>;
@@ -176,6 +178,7 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
   };
   return {
     demo: false,
+    aiStudio: async (action, input = {}) => (await call("ai-studio", {action, ...input})).json(),
     async profile() {
       const { data, error } = await db.from("profiles").select("full_name, settings").eq("id", user.id).maybeSingle();
       check(error, "Ayarlar yüklenemedi. Sayfayı yenileyin.");
@@ -309,7 +312,7 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
     },
     fileUrl: signed,
     async memories() {
-      const { data, error } = await db.from("memories").select("id, content").order("created_at", { ascending: false });
+      const { data, error } = await db.from("memories").select("id, content, pinned, category, updated_at").order("pinned", { ascending: false }).order("updated_at", { ascending: false });
       check(error, "Hafıza yüklenemedi.");
       return data ?? [];
     },
@@ -317,6 +320,10 @@ export function supabaseBackend(db: SupabaseClient, user: { id: string; email?: 
       const { data, error } = await db.from("memories").insert({ content }).select("id, content").single();
       check(error, full(error?.message, "Hafıza doldu. Önce birkaç bilgiyi silin.", "Kaydedilemedi. Yeniden deneyin."));
       return data as Memory;
+    },
+    async updateMemory(id, change) {
+      const {data,error}=await db.from("memories").update(change).eq("id",id).select("id, content, pinned, category, updated_at").single();
+      check(error,"Hafıza güncellenemedi."); return data as Memory;
     },
     async removeMemory(id) {
       const { error } = await db.from("memories").delete().eq("id", id);
@@ -456,6 +463,7 @@ export function demoBackend(): Backend {
     fileUrl: async (path) => path,
     memories: async () => memories,
     async addMemory(content) { const m = { id: id(), content }; memories = [m, ...memories]; return m; },
+    async updateMemory(id, change) { const m=memories.find(x=>x.id===id); if(!m)throw new Error("Bulunamadı."); Object.assign(m,change,{updated_at:new Date().toISOString()}); return {...m}; },
     async removeMemory(m) { memories = memories.filter((x) => x.id !== m); },
     shareToken: async () => null,
     share: async () => { throw new Error("Sohbet paylaşmak için hesap açın."); },

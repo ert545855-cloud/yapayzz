@@ -9,6 +9,8 @@ import { pickSkill, SKILLS } from "../_shared/skills.ts";
 import { planOf, PLANS } from "../_shared/plan.ts";
 import { inCode } from "../_shared/text.ts";
 import { linksIn, autoSources, readSources } from "./sources.ts";
+import { recordMetric, type Metric } from "../_shared/telemetry.ts";
+import { rankMemories } from "../_shared/relevance.ts";
 import { isTable, tablesOf } from "../_shared/tables.ts";
 
 const CORS = {
@@ -109,6 +111,7 @@ interface Ask {
   /** Verilirse modelin düşünceleri buraya akar. null: baştan başlandı. */
   onThink?: (text: string | null) => void;
   independent?: boolean;
+  userId: string;
 }
 function classify(status: number, payload: any, headers: Headers, now: number) {
   const e = payload?.error, metadata = e?.metadata;
@@ -137,21 +140,23 @@ const dailyMessage = (resetAt = freeReset) => {
 const THINK_LIMIT = 70_000; // bu süre içinde yazmaya başlamayan model bırakılır
 
 /** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 40 saniye sessizlik hata sayılır. */
-async function askModel({ key, models, messages, max, signal, quick, onThink }: Ask): Promise<AskResult> {
+async function askModel({ key, models, messages, max, signal, quick, onThink, userId }: Ask): Promise<AskResult> {
   if (signal.aborted) return { status: 0 };
   if (freeUntil > Date.now()) {
     models = models.filter((model) => !freeModel(model));
     if (!models.length) return { status: 429, daily: true, resetAt: freeReset };
   }
+  const started=Date.now();
   const slow = new AbortController();
   const long = onThink && setTimeout(() => slow.abort(), THINK_LIMIT);
   onThink?.(null);
   let timer = setTimeout(() => slow.abort(), 40_000);
+  let streaming=false;
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
-      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, reasoning: { effort: quick ? "low" : "medium" } }),
+      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, stream_options: { include_usage: true }, reasoning: { effort: quick ? "low" : "medium" } }),
       signal: AbortSignal.any([signal, slow.signal]),
     });
     if (!res.ok || !res.body) {
@@ -162,9 +167,11 @@ async function askModel({ key, models, messages, max, signal, quick, onThink }: 
         freeReset = failure.resetAt;
         freeUntil = failure.resetAt > Date.now() ? Math.min(failure.resetAt, Date.now() + 60_000) : Date.now() + 60_000;
       }
+      await recordMetric(admin,userId,{kind:"provider_attempt",provider:"openrouter",model:models[0],status:res.status===429?"quota":"error",duration_ms:Date.now()-started});
       return failure;
     }
-    const chunks = modelStream(res.body);
+    streaming=true;
+    const chunks = modelStream(res.body, userId, "openrouter", models[0], started);
     const head: Chunk[] = [];
     while (true) {
       const { done, value } = await chunks.next();
@@ -178,6 +185,7 @@ async function askModel({ key, models, messages, max, signal, quick, onThink }: 
     console.error("model boş yanıt verdi");
   } catch (e) {
     console.error("model akışı başlamadı", e instanceof Error ? e.message : e);
+    if(!streaming)await recordMetric(admin,userId,{kind:"provider_attempt",provider:"openrouter",model:models[0],status:"error",duration_ms:Date.now()-started});
   } finally {
     clearTimeout(timer);
     clearTimeout(long);
@@ -188,22 +196,30 @@ async function* join(head: Chunk[], rest: AsyncGenerator<Chunk>) {
   yield* head;
   yield* rest;
 }
-async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Chunk> {
+async function* modelStream(body: ReadableStream<Uint8Array>,userId:string,provider:string,requested:string,started:number): AsyncGenerator<Chunk> {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "", named = false;
+  let buffer = "", named = false, completed=false, produced=false;
+  const metric:Metric={kind:"provider_attempt",provider,model:requested,status:"error",duration_ms:0};
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return;
+      if (done) {completed=true;return;}
       buffer += value;
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
-        if (data === "[DONE]") return;
+        if (data === "[DONE]") {completed=true;return;}
         const j = JSON.parse(data);
         if (j.error) throw new Error(j.error.message ?? "model hatası");
+        if(typeof j.model==="string")metric.model=j.model.slice(0,160);
+        const usage=j.usage??j.x_groq?.usage;
+        if(usage){
+          if(Number.isInteger(usage.prompt_tokens)&&usage.prompt_tokens>=0)metric.input_tokens=usage.prompt_tokens;
+          if(Number.isInteger(usage.completion_tokens)&&usage.completion_tokens>=0)metric.output_tokens=usage.completion_tokens;
+          if(typeof usage.cost==="number"&&Number.isFinite(usage.cost)&&usage.cost>=0)metric.cost_usd=usage.cost;
+        }
         if (!named && j.model) {
           named = true;
           console.log("yanıtlayan model:", j.model);
@@ -211,12 +227,13 @@ async function* modelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<Ch
         }
         const c = j.choices?.[0];
         if (c?.delta?.reasoning) yield { think: String(c.delta.reasoning) };
-        if (c?.delta?.content) yield { text: c.delta.content };
+        if (c?.delta?.content) {produced=true;yield { text: c.delta.content };}
         if (c?.finish_reason === "length") yield { cut: true };
       }
     }
   } finally {
     await reader.cancel().catch(() => {});
+    await recordMetric(admin,userId,{...metric,status:completed&&produced?"ok":produced?"partial":"error",duration_ms:Date.now()-started});
   }
 }
 /** Yanıt <ara>sorgu</ara> ile başlıyorsa sorguyu, başlamıyorsa akışın kendisini döndürür. */
@@ -266,6 +283,7 @@ async function askTwice(ask: Ask): Promise<AskResult> {
   if (![0, 408, 429, 500, 502, 503, 504].includes(primary.status)) return primary;
   if (ask.messages.some((m) => typeof (m as {content?: unknown}).content !== "string" || /<(?:kaynak|dosya)\b/i.test(String((m as {content?: unknown}).content)))) return primary;
   try {
+    const started=Date.now();
     const model = env("GROQ_MODEL").trim();
     const signal = AbortSignal.any([ask.signal, AbortSignal.timeout(45_000)]);
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -277,9 +295,10 @@ async function askTwice(ask: Ask): Promise<AskResult> {
       await res.body?.cancel().catch(() => {});
       backupUntil = Date.now() + 30_000;
       console.warn("backup provider status", res.status);
+      await recordMetric(admin,ask.userId,{kind:"provider_attempt",provider:"groq",model,status:res.status===429?"quota":"error",duration_ms:Date.now()-started});
       return primary;
     }
-    const stream = modelStream(res.body);
+    const stream = modelStream(res.body,ask.userId,"groq",model,started);
     const head: Chunk[] = [];
     for (;;) {
       const next = await stream.next();
@@ -359,6 +378,8 @@ Deno.serve(async (req) => {
   const { data: auth, error: authError } = await admin.auth.getUser(token);
   if (authError || !auth.user) return fail(401, "Oturumun süresi doldu. Yeniden giriş yapın.");
   const userId = auth.user.id;
+  const requestStarted=Date.now();
+  const requestMetric=(status:Metric["status"])=>recordMetric(admin,userId,{kind:"chat",provider:"consilia",status,duration_ms:Date.now()-requestStarted});
 
   // 2. Girdi
   const input = await req.json().catch(() => null);
@@ -425,6 +446,7 @@ Deno.serve(async (req) => {
   const { data: allowed, error: quotaError } = free ? { data: true, error: null } : await admin.rpc("consume_many", { p_user: userId, p_limit: plan.messages, p_amount: cost });
   if (quotaError) return fail(500, "Kullanım hakkı okunamadı. Biraz sonra yeniden deneyin.");
   if (!allowed) {
+    await requestMetric("quota");
     return fail(429, cost > 1 ? `Danışma kurulu ${cost} mesaj hakkı kullanır, bugün o kadar hakkınız kalmadı. Hızlı modla sorabilirsiniz.` : `Bugünkü ${plan.messages} mesajlık hakkınız doldu. Yarın yenilenir.${plan.premium ? "" : ` Premium ile günde ${PLANS.premium.messages} mesaj yazabilirsiniz.`}`);
   }
 
@@ -434,10 +456,11 @@ Deno.serve(async (req) => {
 
   async function work(send: (event: Record<string, unknown>) => void) {
     const answerId = crypto.randomUUID(); // geri bildirim bu kimliğe bağlanır
-    let answer = partial, asked = false, done = false;
+    let answer = partial, asked = false, done = false, failed=false;
     const meta: Record<string, unknown> = { ...before };
     const tell = () => send({ m: { ...meta, id: answerId } });
     const giveUp = async (message: string) => {
+      failed=true;
       if (!free) await admin.rpc("refund_many", { p_user: userId, p_amount: cost });
       send({ e: message });
     };
@@ -462,13 +485,14 @@ Deno.serve(async (req) => {
       const sourceIds = [...new Set([...(links.length ? ["baglanti"] : []), ...wanted, ...(searching ? ["web"] : []), ...(auto ? await autoSources(admin, userId, content) : [])])].slice(0, 6);
       if (sourceIds.length) send({ s: "Kaynaklar okunuyor" });
       const everyFile = [...new Set([...fileIds, ...past.flatMap(idsOf)])];
-      const [{ data: project }, { data: memories }, { data: sent }, { data: shared }, found, rules] = await Promise.all([
+      const [{ data: project }, { data: memories }, { data: sent }, { data: shared }, found, rules, passages] = await Promise.all([
         conversation!.project_id ? admin.from("projects").select("name, instructions").eq("id", conversation!.project_id).eq("user_id", userId).maybeSingle() : { data: null },
-        admin.from("memories").select("content").eq("user_id", userId).order("created_at").limit(100),
+        prefs.memoryOff===true||conversation!.project_id ? {data:[]} : admin.from("memories").select("content,pinned,updated_at").eq("user_id", userId).limit(100),
         everyFile.length ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).in("id", everyFile) : { data: [] },
         conversation!.project_id ? admin.from("files").select("id, name, kind, content, path").eq("user_id", userId).eq("project_id", conversation!.project_id).limit(20) : { data: [] },
         readSources(sourceIds, admin, userId, content, searching),
         rulesNow(),
+        conversation!.project_id ? admin.rpc("search_project_passages",{p_user:userId,p_project:conversation!.project_id,p_query:content}) : {data:[]},
       ]);
       let sources = found;
       const byId = new Map(((sent ?? []) as FileRow[]).map((f) => [f.id, f]));
@@ -476,7 +500,10 @@ Deno.serve(async (req) => {
       const texts: FileRow[] = [...new Set([...current, ...((shared ?? []) as FileRow[]), ...[...past].reverse().flatMap((m) => idsOf(m).map((id) => byId.get(id)).filter((f): f is FileRow => Boolean(f)))])].filter((f) => f.kind === "text");
       let budget = FILE_BUDGET;
       const tables: string[] = [];
-      const documents = texts.map((f) => {
+      const hits=(passages.data??[]) as {file_id:string;name:string;start_at:number;body:string}[];
+      // Limit retrieved non-table project files to relevant passages when any match exists.
+      const selected=texts.filter(f=>!hits.length||current.some(c=>c.id===f.id)||!((shared??[]) as FileRow[]).some(c=>c.id===f.id)||isTable(f.name));
+      const documents = selected.map((f) => {
         if (isTable(f.name)) {
           // Büyük tablonun başı yeter: hesabı Python tablonun tamamıyla yapar
           const list = tablesOf(f.name, f.content);
@@ -487,6 +514,10 @@ Deno.serve(async (req) => {
         budget -= part.length;
         return part && `<dosya ad="${f.name.replaceAll('"', "'")}"${part.length < f.content.length ? ' not="dosyanın yalnızca başı"' : ""}>\n${safe(part)}\n</dosya>`;
       }).filter(Boolean);
+      if(project&&hits.length){
+        const extra=hits.filter(h=>!selected.some(f=>f.id===h.file_id)).map(h=>`<dosya ad="${h.name.replaceAll('"',"'")}" konum="${h.start_at}">\n${safe(h.body)}\n</dosya>`);
+        for(const chunk of extra){if(chunk.length>budget)break;documents.push(chunk);budget-=chunk.length;}
+      }
 
       // Fotoğraflar: en yeni en fazla 4 tanesi modele gider
       const pictures = new Map<string, string>();
@@ -507,8 +538,8 @@ Deno.serve(async (req) => {
       const clip = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 1500) : "");
       const now = new Date().toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", dateStyle: "full", timeStyle: "short" });
       // Dışarıdan gelen metin varken hafızaya yazılmaz: bir sayfa veya e-posta hafızayı değiştiremesin
-      let remember = prefs.memoryOff !== true && !sources.length && !documents.length && !pictures.size && !coding;
-      const known = prefs.memoryOff === true ? [] : (memories ?? []).map((m) => m.content as string);
+      let remember = !conversation!.project_id && prefs.memoryOff !== true && !sources.length && !documents.length && !pictures.size && !coding;
+      const known = prefs.memoryOff === true || conversation!.project_id ? [] : rankMemories((memories ?? []) as {content:string;pinned?:boolean;updated_at?:string}[],content).map(m=>m.content);
       const tastes = known.filter((x) => x.startsWith(TASTE)).map((x) => x.slice(TASTE.length)), facts = known.filter((x) => !x.startsWith(TASTE));
       const write = (need: boolean) => [
         SYSTEM + STYLE[mode === "hizli" && !thinking ? "hizli" : "derin"],
@@ -559,7 +590,7 @@ Deno.serve(async (req) => {
         let ready = 0;
         send({ s: `Kurul düşünüyor, 0/${members.length}` });
         const opinions = (await Promise.all(members.map(async (m) => {
-          const text = await whole({ key, models: [m], messages, max: 4000, quick: true, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]) }).catch(() => "");
+          const text = await whole({ key, userId, models: [m], messages, max: 4000, quick: true, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(60_000)]) }).catch(() => "");
           send({ s: `Kurul düşünüyor, ${++ready}/${members.length}` });
           return { model: nameOf(m), text };
         }))).filter((o) => o.text);
@@ -582,7 +613,7 @@ Deno.serve(async (req) => {
         if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
         if (thought.length < 12_000) { thought += t; send({ t }); }
       } : undefined;
-      const ask = () => askTwice({ key, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      const ask = () => askTwice({ key, userId, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...base] : base, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
       let result = await ask();
       if (result.chunks && canSearch) {
         const first = await searchFirst(result.chunks);
@@ -656,8 +687,9 @@ Deno.serve(async (req) => {
       if (asked && answer.trim()) {
         if (!done) meta.cut = true;
         const { error } = await admin.from("messages").insert({ id: answerId, conversation_id: conversationId, role: "assistant", content: answer.trimEnd(), meta });
-        if (error) console.error("yanıt kaydedilemedi", error.message);
+        if (error) {failed=true;console.error("yanıt kaydedilemedi", error.message);}
       }
+      await requestMetric(failed?"error":done&&answer.trim()?"ok":answer.trim()?"partial":"error");
     }
   }
 
