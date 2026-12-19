@@ -2,7 +2,7 @@
 
 SwipeUp, Consilia (yapayzz), Club Empire ve Panama'yı tek ekranda gösteren küçük panel.
 
-- **Arayüz:** React + Vite + TypeScript, Render'da statik site.
+- **Arayüz:** React + Vite + TypeScript, Hostinger'da panel.swipeverse.net (swipeverse.net alt alan adı).
 - **Veritabanı ve giriş:** SwipeUp Supabase projesi (Consilia ile aynı yapı, bu depoda ayrı klasör), yalnızca `public.panel_*` tabloları ve Supabase Auth.
 - **Veri toplama:** `supabase/functions/panel-data` Edge Function. Saatte bir (pg_cron) ve paneldeki "Yenile" ile çalışır.
 - **Yetki:** Yalnızca `panel_admins` tablosundaki e-posta girebilir.
@@ -24,7 +24,7 @@ Gizli ayarlar: Supabase > SwipeUp projesi > Edge Functions > Secrets. Hiçbir an
 
 ## Giriş
 
-Davet e-postasındaki bağlantı panelin adresine dönebilsin diye Supabase > Authentication > URL Configuration > Redirect URLs listesinde `https://sirket-paneli.onrender.com/**` olmalı.
+Davet e-postasındaki bağlantı panelin adresine dönebilsin diye Supabase > Authentication > URL Configuration > Redirect URLs listesinde `https://panel.swipeverse.net/**` olmalı.
 
 ## Yerelde çalıştırma
 

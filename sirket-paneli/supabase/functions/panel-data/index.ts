@@ -8,7 +8,7 @@ const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const admin = createClient(SB_URL, SB_SERVICE, { auth: { persistSession: false } });
 
-const ALLOWED_ORIGINS = (Deno.env.get("PANEL_ORIGINS") ?? "https://sirket-paneli.onrender.com,http://localhost:5173").split(",");
+const ALLOWED_ORIGINS = (Deno.env.get("PANEL_ORIGINS") ?? "https://panel.swipeverse.net,http://localhost:5173").split(",");
 
 // Herkese açık yapılandırma (gizli değil).
 const REPOS = [
@@ -192,12 +192,16 @@ Deno.serve(async (req) => {
       const email = String(body?.email ?? "").toLowerCase();
       const { data: row } = await admin.from("panel_admins").select("email").eq("email", email).maybeSingle();
       if (!row) return new Response(JSON.stringify({ error: "listede yok" }), { status: 400, headers: h });
-      const { data, error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: ALLOWED_ORIGINS[0] + "/" });
+      // Davet bağlantısının döneceği panel adresi; yalnızca izinli kökenlerden biri olabilir.
+      const target = String(body?.redirectTo ?? ALLOWED_ORIGINS[0] + "/");
+      if (!ALLOWED_ORIGINS.some((o) => target === o + "/" || target.startsWith(o + "/"))) return new Response(JSON.stringify({ error: "adres izinli değil" }), { status: 400, headers: h });
+      const { data, error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: target });
       return new Response(JSON.stringify({ invited: !error, error: error?.message ?? null, userId: data?.user?.id ?? null }), { headers: h });
     }
     if (who === "internal" && action === "probe") {
       // Davet bağlantısının nereye döndüğünü öğrenmek için (gizli bilgi içermez).
-      const r = await fetch(`${SB_URL}/auth/v1/verify?type=invite&token=x&redirect_to=${encodeURIComponent(ALLOWED_ORIGINS[0] + "/")}`, { redirect: "manual" });
+      const target = String(body?.redirectTo ?? ALLOWED_ORIGINS[0] + "/");
+      const r = await fetch(`${SB_URL}/auth/v1/verify?type=invite&token=x&redirect_to=${encodeURIComponent(target)}`, { redirect: "manual" });
       const r2 = await fetch(`${SB_URL}/auth/v1/verify?type=invite&token=x`, { redirect: "manual" });
       const strip = (l: string | null) => (l ?? "").split("#")[0].split("?")[0];
       return new Response(JSON.stringify({ withRedirect: strip(r.headers.get("location")), siteUrl: strip(r2.headers.get("location")), s1: r.status, s2: r2.status }), { headers: h });

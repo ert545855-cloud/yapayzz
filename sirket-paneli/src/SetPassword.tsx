@@ -15,7 +15,7 @@ export default function SetPassword({ onDone }: { onDone: () => void }) {
     const { error } = await db.auth.updateUser({ password: p1 });
     setBusy(false);
     if (error) { setMsg(error.message); return; }
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", import.meta.env.BASE_URL);
     onDone();
   }
 

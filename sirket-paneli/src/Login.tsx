@@ -18,7 +18,7 @@ export default function Login({ linkError }: { linkError: string | null }) {
   async function forgot() {
     if (!email.trim()) { setMsg("Önce e-posta adresini yaz."); return; }
     setBusy(true);
-    const { error } = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin + "/" });
+    const { error } = await db.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin + import.meta.env.BASE_URL });
     setBusy(false);
     setMsg(error ? error.message : "Şifre belirleme bağlantısı e-postana gönderildi.");
   }
