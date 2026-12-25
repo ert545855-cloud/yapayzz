@@ -7,12 +7,19 @@ const db=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
 const bad=(error:string,status=400)=>reply({error},status);
-const models={video:"wan/v2.6/text-to-video",background:"fal-ai/birefnet",object:"fal-ai/flux-pro/kontext"} as const;
-type Kind=keyof typeof models;
+// Video sağlayıcısı: fal.ai anahtarı yoksa site sahibinin Cloudflare hesabı (PixVerse v6, Cloudflare kredisinden ödenir).
+// STUDIO_VIDEO_PROVIDER=fal|cloudflare ile seçilir. Cloudflare modeli STUDIO_VIDEO_MODEL ile değiştirilebilir.
+const videoBy=()=>env("STUDIO_VIDEO_PROVIDER")==="fal"||(env("STUDIO_VIDEO_PROVIDER")!=="cloudflare"&&!!env("FAL_KEY"))?"fal":"cloudflare";
+const cfReady=()=>!!env("CLOUDFLARE_ACCOUNT_ID")&&!!env("CLOUDFLARE_API_TOKEN");
+const CF_VIDEO=()=>env("STUDIO_VIDEO_MODEL")||"pixverse/v6";
+const falModels={video:"wan/v2.6/text-to-video",background:"fal-ai/birefnet",object:"fal-ai/flux-pro/kontext"} as const;
+type Kind=keyof typeof falModels;
+const models=new Proxy(falModels,{get:(t,k:string)=>k==="video"&&videoBy()==="cloudflare"?CF_VIDEO():t[k as Kind]}) as Record<Kind,string>;
 const cost=(k:Kind)=>Number(env("STUDIO_"+k.toUpperCase()+"_USD"));
 const budget=()=>Number(env("STUDIO_DAILY_BUDGET_USD"));
 const daily=()=>Math.min(20,Math.max(0,Math.floor(Number(env("STUDIO_USER_DAILY_LIMIT"))||0)));
-const enabled=(k:Kind)=>env("STUDIO_AI_ENABLED")==="true"&&!!env("FAL_KEY")&&Number.isFinite(cost(k))&&cost(k)>0&&Number.isFinite(budget())&&budget()>0&&daily()>0;
+const providerReady=(k:Kind)=>k==="video"&&videoBy()==="cloudflare"?cfReady():!!env("FAL_KEY");
+const enabled=(k:Kind)=>env("STUDIO_AI_ENABLED")==="true"&&providerReady(k)&&Number.isFinite(cost(k))&&cost(k)>0&&Number.isFinite(budget())&&budget()>0&&daily()>0;
 const uuid=(x:unknown):x is string=>typeof x==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
 const queue="https://queue.fal.run/";
 const authHeaders=()=>({Authorization:"Key "+env("FAL_KEY"),"Content-Type":"application/json"});
@@ -37,7 +44,7 @@ function validImage(v:unknown):v is string {
 }
 async function submit(input:any,user:{id:string;email?:string;email_confirmed_at?:string}){
  const k=input.kind as Kind;
- if(!Object.hasOwn(models,k)||!uuid(input.id))return bad("Üretim bilgisi geçersiz.");
+ if(!Object.hasOwn(falModels,k)||!uuid(input.id))return bad("Üretim bilgisi geçersiz.");
  const prior=await getJob(input.id,user.id);if(prior)return reply(await view(prior));
  if(!enabled(k))return bad("Bu AI motoru henüz etkin değil. Yönetici sağlayıcı ve bütçe ayarlarını yapmalı.",503);
  if(!(await planOf(db,user.id)).premium&&!isBoss(user))return bad("Üretken medya Premium üyelere açık.",403);
@@ -53,6 +60,13 @@ async function submit(input:any,user:{id:string;email?:string;email_confirmed_at
  if(reserved==="duplicate"){const again=await getJob(input.id,user.id);return again?reply(await view(again)):bad("İşlem kimliği kullanılmış.",409);}
  if(reserved!=="reserved")return bad(reserved==="quota"?"Günlük üretim hakkınız doldu.":"Günlük AI üretim bütçesi doldu.",429);
  const job=(await getJob(input.id,user.id))!;
+ if(k==="video"&&job.model!==falModels.video){
+  // Cloudflare yanıtı video hazır olunca döner (30-120 sn). Kullanıcı beklemez: iş arkada sürer, sayfa durumu sorar.
+  await update(job,{state:"running"});
+  // deno-lint-ignore no-explicit-any
+  const work=cloudflareVideo(job,prompt,input.ratio);(globalThis as any).EdgeRuntime?.waitUntil(work)??await work;
+  return reply(await view(job));
+ }
  const body=k==="video"?{prompt,aspect_ratio:input.ratio,resolution:"720p",duration:"5",enable_safety_checker:true,multi_shots:false}
  :k==="background"?{image_url:image,output_format:"png"}:{image_url:image,prompt:"Remove only the following object and realistically reconstruct the area behind it, preserve all other elements and composition: "+prompt,output_format:"png",safety_tolerance:"2"};
  try{
@@ -67,13 +81,34 @@ async function submit(input:any,user:{id:string;email?:string;email_confirmed_at
  }catch{await update(job,{state:"unknown",error:"Sağlayıcı gönderimi belirsiz. Aynı işlem otomatik tekrarlanmayacak."});}
  return reply(await view(job));
 }
+async function cloudflareVideo(job:Job,prompt:string,ratio:string){
+ try{
+  const r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${env("CLOUDFLARE_ACCOUNT_ID")}/ai/run`,{method:"POST",
+   headers:{Authorization:"Bearer "+env("CLOUDFLARE_API_TOKEN"),"Content-Type":"application/json"},signal:AbortSignal.timeout(380_000),
+   body:JSON.stringify({model:job.model,input:{prompt,aspect_ratio:ratio,duration:Number(env("STUDIO_VIDEO_SECONDS"))||5,quality:env("STUDIO_VIDEO_QUALITY")||"720p",generate_audio:env("STUDIO_VIDEO_AUDIO")!=="false"}})});
+  const j=await r.json().catch(()=>null);
+  const url=j?.result?.video??j?.result?.result?.video;
+  if(!r.ok||typeof url!=="string"){
+   console.error("cloudflare video olmadı",r.status,JSON.stringify(j?.errors??j?.error??"").slice(0,300));
+   // 4xx: istek reddedildi, ücret alınmadı. 5xx: belirsiz, otomatik tekrar yok.
+   await update(job,{state:r.status>=400&&r.status<500?"failed":"unknown",error:r.status===402||/credit|balance|funds/i.test(JSON.stringify(j??""))?"Cloudflare video kredisi yetersiz. Yönetici kredi yüklemeli.":r.status>=400&&r.status<500?"Video tarifi kabul edilmedi. Tarifi değiştirip yeniden deneyin.":"Video sağlayıcısı yanıt vermedi. Otomatik tekrar yapılmayacak."});
+   return;
+  }
+  await storeOutput(job,{video:{url}});
+ }catch(e){
+  console.error("cloudflare video hatası",e instanceof Error?e.message:e);
+  await update(job,{state:"unknown",error:"Video sonucu alınamadı. Otomatik tekrar yapılmayacak."}).catch(()=>{});
+ }
+}
+const trustedMedia=(h:string)=>h==="fal.media"||h.endsWith(".fal.media")||h==="pixverse.ai"||h.endsWith(".pixverse.ai")||h.endsWith(".cloudflare.com")||h.endsWith(".r2.dev")||h.endsWith(".cloudflarestorage.com");
 async function fetchOutput(url:unknown,kind:Kind){
  if(typeof url!=="string")throw Error("result URL");
  const u=new URL(url);
  // Only provider-owned media CDN, no redirects/SSRF and no credentials.
- if(u.protocol!=="https:"||u.username||u.password||u.port||!(u.hostname==="fal.media"||u.hostname.endsWith(".fal.media")))throw Error("untrusted result URL");
+ if(u.protocol!=="https:"||u.username||u.password||u.port||!trustedMedia(u.hostname))throw Error("untrusted result URL");
  const r=await fetch(u,{redirect:"error",signal:AbortSignal.timeout(25000)});
- const type=(r.headers.get("content-type")??"").split(";")[0];
+ let type=(r.headers.get("content-type")??"").split(";")[0];
+ if(kind==="video"&&type==="application/octet-stream"&&u.pathname.endsWith(".mp4"))type="video/mp4";
  const types=kind==="video"?["video/mp4"]:["image/png","image/jpeg","image/webp"];
  if(!r.ok||!r.body||!types.includes(type)||Number(r.headers.get("content-length")??0)>50*1024*1024)throw Error("result file");
  const reader=r.body.getReader();let total=0;const parts:Uint8Array[]=[];
@@ -111,6 +146,8 @@ async function webhook(req:Request){
 }
 async function poll(job:Job){
  if(job.state==="submitting"&&Date.now()-Date.parse(job.created_at)>120000)await update(job,{state:"unknown",error:"Gönderim doğrulanamadı. Otomatik tekrar yapılmayacak."});
+ // Cloudflare işleri arkada sürer; 10 dakikada bitmeyen iş durdu sayılır
+ if(job.state==="running"&&!job.provider_id&&Date.now()-Date.parse(job.created_at)>600000)await update(job,{state:"unknown",error:"Video zamanında bitmedi. Otomatik tekrar yapılmayacak."});
  if(!job.provider_id||!["queued","running"].includes(job.state))return view(job);
  if(!env("FAL_KEY"))return view(job);
  const root=queue+job.model.split("/").slice(0,2).join("/")+"/requests/"+job.provider_id;
@@ -140,7 +177,7 @@ Deno.serve(async(req)=>{
   if(Number(req.headers.get("content-length")??0)>6_000_000)return bad("Dosya çok büyük.",413);
   const raw=await req.text();if(raw.length>6_000_000)return bad("Dosya çok büyük.",413);
   const input=JSON.parse(raw);
-  if(input.action==="capabilities")return reply({available:Object.fromEntries(Object.keys(models).map(k=>[k,enabled(k as Kind)])),premium:(await planOf(db,user.id)).premium||isBoss(user),costs:Object.fromEntries(Object.keys(models).map(k=>[k,enabled(k as Kind)?cost(k as Kind):null])),daily:daily()});
+  if(input.action==="capabilities")return reply({available:Object.fromEntries(Object.keys(falModels).map(k=>[k,enabled(k as Kind)])),premium:(await planOf(db,user.id)).premium||isBoss(user),costs:Object.fromEntries(Object.keys(falModels).map(k=>[k,enabled(k as Kind)?cost(k as Kind):null])),daily:daily()});
   if(input.action==="start")return await submit(input,user);
   if(input.action==="list"){
    const {data,error}=await db.from("ai_studio_jobs").select("*").eq("user_id",user.id).order("created_at",{ascending:false}).limit(30);

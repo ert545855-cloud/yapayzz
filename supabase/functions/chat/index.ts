@@ -12,7 +12,7 @@ import { linksIn, autoSources, readSources } from "./sources.ts";
 import { recordMetric, type Metric } from "../_shared/telemetry.ts";
 import { rankMemories } from "../_shared/relevance.ts";
 import { isTable, tablesOf } from "../_shared/tables.ts";
-import { arrange, keyOf, routing, selfCare, type Lane } from "../_shared/growth.ts";
+import { arrange, keyOf, mustThink, noteThinker, routing, selfCare, type Lane } from "../_shared/growth.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -109,6 +109,8 @@ async function aiStatus(): Promise<string> {
 type Chunk = { text?: string; model?: string; cut?: boolean; think?: string };
 interface Ask {
   key: string; models: string[]; messages: unknown[]; max: number; signal: AbortSignal; quick?: boolean;
+  /** Hızlı sohbet: düşünmesi kapatılabilen modellerde düşünme kapatılır, Cloudflare önce denenir. */
+  fast?: boolean;
   /** Verilirse modelin düşünceleri buraya akar. null: baştan başlandı. */
   onThink?: (text: string | null) => void;
   independent?: boolean;
@@ -141,8 +143,17 @@ const dailyMessage = (resetAt = freeReset) => {
 const THINK_LIMIT = 70_000; // bu süre içinde yazmaya başlamayan model bırakılır
 
 /** Modeli çağırır ve ilk kelimeyi bekler. Boş yanıt veya 40 saniye sessizlik hata sayılır. */
-async function askModel({ key, models, messages, max, signal, quick, onThink, userId }: Ask): Promise<AskResult> {
+async function askModel(ask: Ask): Promise<AskResult> {
+  const { key, messages, max, signal, quick, onThink, userId } = ask;
+  let { models } = ask;
   if (signal.aborted) return { status: 0 };
+  // Hızlı sohbette düşünme kapatılır: ilk kelime 4-8 saniye yerine yarım saniyede gelir.
+  // Düşünmesi zorunlu modeller (ör. GLM) bu istekte atlanır; hepsi zorunluysa kısa düşünmeye geçilir.
+  let effort = quick ? "low" : "medium";
+  if (ask.fast) {
+    const free = [...new Set(models)].filter((m) => !mustThink(m));
+    if (free.length) { models = free; effort = "none"; }
+  }
   if (freeUntil > Date.now()) {
     models = models.filter((model) => !freeModel(model));
     if (!models.length) return { status: 429, daily: true, resetAt: freeReset };
@@ -157,11 +168,17 @@ async function askModel({ key, models, messages, max, signal, quick, onThink, us
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "Consilia" },
-      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, stream_options: { include_usage: true }, reasoning: { effort: quick ? "low" : "medium" } }),
+      body: JSON.stringify({ models: [...new Set(models)].slice(0, 3), stream: true, max_tokens: max, messages, stream_options: { include_usage: true }, reasoning: { effort } }),
       signal: AbortSignal.any([signal, slow.signal]),
     });
     if (!res.ok || !res.body) {
       const body = await res.json().catch(() => null);
+      // Model düşünmeyi kapatmaya izin vermiyorsa öğrenilir ve aynı istek kısa düşünmeyle yinelenir
+      if (effort === "none" && res.status === 400 && /mandatory|cannot be disabled/i.test(JSON.stringify(body ?? ""))) {
+        for (const m of models) noteThinker(m);
+        console.warn("düşünmesi zorunlu model öğrenildi:", models.join(", "));
+        return await askModel({ ...ask, fast: false });
+      }
       const failure = classify(res.status, body, res.headers, Date.now());
       console.error("model yanıt vermedi", failure.status, failure.source || "unknown");
       if (failure.daily) {
@@ -283,19 +300,23 @@ let backupUntil = 0;
 // istem kaydedilmez. OpenRouter yanıt veremezse metin ve fotoğraflı istekler buradan yanıtlanır.
 const CF_TEXT = () => env("CF_MODEL").trim() || "@cf/openai/gpt-oss-120b";
 const CF_PHOTO = () => env("CF_MODEL_FOTO").trim() || "@cf/google/gemma-4-26b-a4b-it";
+// Hızlı sohbet: düşünmesi kapalı Gemma saniyede ~60 kelime yazar ve gpt-oss'tan 4 kat az ücretsiz hak harcar
+const CF_FAST = () => env("CF_MODEL_HIZLI").trim() || "@cf/google/gemma-4-26b-a4b-it";
 const cloudflareReady = () => env("CF_BACKUP") !== "false" && Boolean(env("CLOUDFLARE_ACCOUNT_ID").trim() && env("CLOUDFLARE_API_TOKEN").trim());
 let cloudflareUntil = 0;
 async function askCloudflare(ask: Ask): Promise<AskResult | null> {
   if (!cloudflareReady() || cloudflareUntil > Date.now() || ask.signal.aborted) return null;
   const started = Date.now();
-  const model = JSON.stringify(ask.messages).includes('"image_url"') ? CF_PHOTO() : CF_TEXT();
+  const model = JSON.stringify(ask.messages).includes('"image_url"') ? CF_PHOTO() : ask.fast ? CF_FAST() : CF_TEXT();
   const slow = new AbortController();
   let timer = setTimeout(() => slow.abort(), 40_000);
   try {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env("CLOUDFLARE_ACCOUNT_ID").trim()}/ai/v1/chat/completions`, {
       method: "POST", signal: AbortSignal.any([ask.signal, slow.signal]),
       headers: { Authorization: "Bearer " + env("CLOUDFLARE_API_TOKEN").trim(), "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: ask.messages, stream: true, max_tokens: Math.min(ask.max, 12_000) }),
+      // Hızlı sohbette düşünme kapalı (Gemma'da ilk kelime 13 sn yerine 0,7 sn), düşünme modunda açık
+      body: JSON.stringify({ model, messages: ask.messages, stream: true, max_tokens: Math.min(ask.max, ask.quick ? 4_000 : 12_000),
+        ...(model.includes("gpt-oss") ? { reasoning_effort: ask.quick ? "low" : "medium" } : { chat_template_kwargs: { enable_thinking: !ask.quick } }) }),
     });
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => {});
@@ -322,10 +343,15 @@ async function askCloudflare(ask: Ask): Promise<AskResult | null> {
     return null;
   } finally { clearTimeout(timer); }
 }
+// Hızlı sohbette önce Cloudflare: ücretsiz OpenRouter modelleri sık sık sıraya takılıyor, Cloudflare'de
+// ilk kelime 1 saniyenin altında geliyor. Günlük ücretsiz hakkı (10.000 birim, ~500 yanıt) bitince OpenRouter'a geçilir.
+const cloudflareFirst = () => env("HIZLI_CLOUDFLARE") !== "false";
 async function askTwice(ask: Ask): Promise<AskResult> {
+  const first = ask.fast && cloudflareFirst();
+  if (first) { const cf = await askCloudflare(ask); if (cf) return cf; }
   const primary = await askOpenRouter(ask);
   if (primary.chunks || ask.signal.aborted) return primary;
-  if ([0, 408, 429, 500, 502, 503, 504].includes(primary.status)) {
+  if (!first && [0, 408, 429, 500, 502, 503, 504].includes(primary.status)) {
     const cf = await askCloudflare(ask);
     if (cf) return cf;
   }
@@ -672,7 +698,7 @@ Deno.serve(async (req) => {
         if (t === null) { thought = ""; send({ t: null }); began = Date.now(); return; }
         if (thought.length < 12_000) { thought += t; send({ t }); }
       } : undefined;
-      const ask = () => askTwice({ key, userId, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...lineup.models] : lineup.models, messages, max, quick: !thinking, onThink, signal: AbortSignal.any([stop.signal, late]) });
+      const ask = () => askTwice({ key, userId, independent: !chosen && mode !== "kurul" && !pictures.size && !documents.length && !sources.length && !project && !facts.length && !tastes.length, models: chosen && mode !== "kurul" ? [chosen, ...lineup.models] : lineup.models, messages, max, quick: !thinking, fast: !thinking && !chosen && (lane === "genel" || lane === "foto"), onThink, signal: AbortSignal.any([stop.signal, late]) });
       askedAt = Date.now();
       let result = await ask();
       if (result.chunks && canSearch) {

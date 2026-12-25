@@ -19,7 +19,7 @@ const PRIOR = 0.55; // puanı olmayan modelin varsayılan puanı (yeni bir model
 const DEFAULT_BONUS = 0.03; // eşitlikte elle seçilmiş varsayılan modeller önde kalsın
 const explore = () => Math.min(0.3, Math.max(0, Number(env("KESIF_ORANI") || "0.08")));
 
-type Pool = { slug: string; name: string; vision: boolean; context: number; active: boolean };
+type Pool = { slug: string; name: string; vision: boolean; context: number; active: boolean; reasoning?: string | null };
 type Score = { category: string; model: string; score: number; answers: number };
 type Info = { pool: Pool[]; scores: Score[]; at: number };
 let cache: Info = { pool: [], scores: [], at: 0 };
@@ -28,12 +28,18 @@ let cache: Info = { pool: [], scores: [], at: 0 };
 export async function routing(admin: SupabaseClient): Promise<Info> {
   if (!enabled() || Date.now() - cache.at < 300_000) return cache;
   const [{ data: pool }, { data: scores }] = await Promise.all([
-    admin.from("model_pool").select("slug, name, vision, context, active").limit(1000),
+    admin.from("model_pool").select("slug, name, vision, context, active, reasoning").limit(1000),
     admin.from("model_scores").select("category, model, score, answers").limit(5000),
   ]);
   cache = { pool: (pool ?? []) as Pool[], scores: (scores ?? []) as Score[], at: Date.now() };
   return cache;
 }
+
+// Düşünmesi kapatılamayan modeller. Listede olmayanlar ilk hatada öğrenilir, keşifte de OpenRouter'dan okunur.
+const thinkers = new Set(["z-ai/glm-5.3", "z-ai/glm-latest"]);
+export const noteThinker = (slug: string) => thinkers.add(keyOf(slug.replace(/^~/, "")));
+export const mustThink = (slug: string) =>
+  thinkers.has(keyOf(slug.replace(/^~/, ""))) || cache.pool.some((p) => p.slug === slug && p.reasoning === "mandatory");
 
 /** İsimdeki parametre sayısı (milyar). "gemma-4-26b-a4b" → 26. Bilinmiyorsa null. */
 const sizeOf = (slug: string) => {
@@ -106,6 +112,7 @@ export async function discover(admin: SupabaseClient) {
     slug: String(m.id).slice(0, 160), name: String(m.name ?? "").slice(0, 160),
     vision: (m.architecture?.input_modalities ?? []).includes("image"),
     context: Number.isFinite(m.context_length) ? Math.min(2_000_000_000, Math.round(m.context_length)) : 0,
+    reasoning: m.reasoning?.mandatory === true ? "mandatory" : m.reasoning || (m.supported_parameters ?? []).includes("reasoning") ? "optional" : "none",
     last_seen: now, active: true,
   }));
   const { error } = await admin.from("model_pool").upsert(rows);
